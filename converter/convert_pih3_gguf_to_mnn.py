@@ -136,6 +136,10 @@ def merge_pih3_lora_into_layer(weights: Dict[str, np.ndarray], adapter_f, layer_
             A = adapter_f.get_tensor(ka).astype(np.float32)
             B = adapter_f.get_tensor(kb).astype(np.float32)
             delta = B @ A
+            # Diffusers SwiGLU (ff.net.0.proj) stores [value; gate], whereas GGUF mlp.fc1 stores [gate; value]!
+            if ad_sub == "ff.net.0.proj":
+                half = delta.shape[0] // 2
+                delta = np.concatenate([delta[half:], delta[:half]], axis=0)
             w = weights[gguf_key]
             if delta.shape == w.shape:
                 weights[gguf_key] = w + delta

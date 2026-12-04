@@ -40,5 +40,33 @@
     "compute_seconds": 915.87,
     "mp4_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/03_driving_mountain.mp4",
     "keyframe_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/03_driving_mountain/frame_0060.png"
+  },
+  {
+    "name": "04_nature_waterfall",
+    "seed": 404,
+    "prompt": "integrated_multimodal_description: [Shot 1] Live-action, National Geographic nature cinematography, a majestic tall waterfall cascading down lush mossy green cliffs into a crystal clear emerald river surrounded by misty tropical rainforest.\n\noverall_soundscape: Thundering waterfall, flowing water, and distant tropical birds.\n\nnon_diegetic_music: Peaceful ambient strings.",
+    "resolution": "416x256",
+    "megapixel": 0.106,
+    "frames": 120,
+    "duration_sec": 5,
+    "steps": 2,
+    "success": true,
+    "compute_seconds": 936.18,
+    "mp4_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/04_nature_waterfall.mp4",
+    "keyframe_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/04_nature_waterfall/frame_0060.png"
+  },
+  {
+    "name": "05_nature_aurora",
+    "seed": 505,
+    "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic time-lapse photography, vibrant glowing green and purple northern lights aurora dancing smoothly across a starry night sky above snow-covered pine mountains and a calm reflective lake.\n\noverall_soundscape: Gentle arctic night wind.\n\nnon_diegetic_music: Ethereal soft piano and synth pads.",
+    "resolution": "416x256",
+    "megapixel": 0.106,
+    "frames": 120,
+    "duration_sec": 5,
+    "steps": 2,
+    "success": true,
+    "compute_seconds": 913.1,
+    "mp4_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/05_nature_aurora.mp4",
+    "keyframe_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/05_nature_aurora/frame_0060.png"
   }
 ]

@@ -60,7 +60,7 @@ jobs:
             -DMNN_BUILD_OPENCV=ON \
             -DMNN_IMGCODECS=ON \
             -DMNN_BUILD_DIFFUSION=ON \
-            -DMNN_SEP_BUILD=OFF
+            -DMNN_SEP_BUILD=ON
           cmake --build mnn-build --target MNN MNN_CL MNN_Express MNNOpenCV diffusion -j $(nproc)
 
           JNI_DIR="android-app/app/src/main/jniLibs/arm64-v8a"

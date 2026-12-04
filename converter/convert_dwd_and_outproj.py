@@ -239,6 +239,7 @@ def main():
     parser.add_argument("--gguf", type=Path, required=True)
     parser.add_argument("--adapter", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--quant-bits", type=int, default=8, choices=[4, 8])
     parser.add_argument("--mnn-convert", type=str, default="/Users/scsonic/miniconda3/bin/MNNConvert")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -322,9 +323,10 @@ def main():
             out_proj.audio_proj_out.weight.copy_(torch.from_numpy(t("audio_proj_out.weight")))
             out_proj.audio_proj_out.bias.copy_(torch.from_numpy(t("audio_proj_out.bias")))
 
-    # 2. Export dit_out_proj_int4.mnn
+    tag = f"int{args.quant_bits}"
+    # 2. Export dit_out_proj_{tag}.mnn
     out_onnx = args.output_dir / "_tmp_dit_out_proj.onnx"
-    out_mnn = args.output_dir / "dit_out_proj_int4.mnn"
+    out_mnn = args.output_dir / f"dit_out_proj_{tag}.mnn"
     torch.onnx.export(
         out_proj, (torch.randn(1, 32, 5376),), str(out_onnx),
         input_names=["hidden_states"], output_names=["video_vel", "audio_vel"],
@@ -336,9 +338,9 @@ def main():
     out_onnx.unlink(missing_ok=True)
     print(f"[OK] {out_mnn.name} ({out_mnn.stat().st_size / 1e6:.2f} MB)")
 
-    # 3. Export aligned dwd_refiner_int4.mnn
+    # 3. Export aligned dwd_refiner_{tag}.mnn
     dwd_onnx = args.output_dir / "_tmp_dwd_refiner.onnx"
-    dwd_mnn = args.output_dir / "dwd_refiner_int4.mnn"
+    dwd_mnn = args.output_dir / f"dwd_refiner_{tag}.mnn"
     torch.onnx.export(
         dwd, (torch.randn(1, 1, 4, 4, 5376),), str(dwd_onnx),
         input_names=["video_features"], output_names=["rgb_frames"],
@@ -346,14 +348,14 @@ def main():
         opset_version=17, dynamo=False,
     )
     subprocess.run([args.mnn_convert, "-f", "ONNX", "--modelFile", str(dwd_onnx), "--MNNModel", str(dwd_mnn),
-                    "--bizCode", "pih3", "--weightQuantBits", "4", "--weightQuantAsymmetric", "--weightQuantBlock", "128"], check=True)
+                    "--bizCode", "pih3", "--weightQuantBits", str(args.quant_bits), "--weightQuantAsymmetric", "--weightQuantBlock", "128"], check=True)
     for tmp in args.output_dir.glob("_tmp_dwd_refiner*"):
         tmp.unlink(missing_ok=True)
     wt = Path(str(dwd_mnn) + ".weight")
     tot = (dwd_mnn.stat().st_size + (wt.stat().st_size if wt.exists() else 0)) / 1e6
     print(f"[OK] {dwd_mnn.name} total={tot:.1f} MB")
 
-    # 4. Export 2-layer MiniMaxH3TokenRefiner (token_refiner_int4.mnn) from GGUF
+    # 4. Export 2-layer MiniMaxH3TokenRefiner (token_refiner_{tag}.mnn) from GGUF
     def load_gguf_tensor(name: str) -> torch.Tensor:
         arr = gguf.quants.dequantize(tmap[name].data, tmap[name].tensor_type).astype(np.float32)
         return torch.from_numpy(np.ascontiguousarray(arr))
@@ -374,7 +376,7 @@ def main():
         refiner.final_norm.copy_(load_gguf_tensor("token_refiner.final_norm.weight"))
 
     tr_onnx = args.output_dir / "_tmp_token_refiner.onnx"
-    tr_mnn = args.output_dir / "token_refiner_int4.mnn"
+    tr_mnn = args.output_dir / f"token_refiner_{tag}.mnn"
     torch.onnx.export(
         refiner,
         (torch.randn(1, 32, 5376),),
@@ -387,7 +389,7 @@ def main():
     )
     subprocess.run(
         [args.mnn_convert, "-f", "ONNX", "--modelFile", str(tr_onnx), "--MNNModel", str(tr_mnn),
-         "--bizCode", "pih3", "--weightQuantBits", "4", "--weightQuantAsymmetric", "--weightQuantBlock", "128"],
+         "--bizCode", "pih3", "--weightQuantBits", str(args.quant_bits), "--weightQuantAsymmetric", "--weightQuantBlock", "128"],
         check=True,
     )
     for tmp in args.output_dir.glob("_tmp_token_refiner*"):

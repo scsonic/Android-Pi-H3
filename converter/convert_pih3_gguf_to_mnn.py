@@ -300,8 +300,11 @@ def main():
         print(f"  -> {qkv_mnn.name} ({qkv_mnn.stat().st_size/1e6:.1f} MB) + {ffn_mnn.name} ({ffn_mnn.stat().st_size/1e6:.1f} MB)", flush=True)
         if args.push_to_phone:
             subprocess.run(["adb", "push", str(qkv_mnn), str(ffn_mnn), phone_dir], check=True)
-            # Remove old monolithic block on phone to save space
-            subprocess.run(["adb", "shell", f"rm -f {phone_dir}dit_block_{layer_idx:02d}_int4.mnn"], check=False)
+            # Remove old monolithic or int4 split blocks on phone when upgrading to int8
+            if args.quant_bits == 8:
+                subprocess.run(["adb", "shell", f"rm -f {phone_dir}dit_block_{layer_idx:02d}_int4.mnn {phone_dir}dit_block_{layer_idx:02d}_qkv_int4.mnn {phone_dir}dit_block_{layer_idx:02d}_ffn_int4.mnn"], check=False)
+            else:
+                subprocess.run(["adb", "shell", f"rm -f {phone_dir}dit_block_{layer_idx:02d}_int4.mnn"], check=False)
         del w
         gc.collect()
 

@@ -256,7 +256,9 @@ def main():
     print(f"[ClipProj] Loaded {args.clipproj.name}: tap={proj_dict['tap']}, keys={list(proj_dict.keys())}")
 
     tokenizer = AutoTokenizer.from_pretrained(str(args.hf_dir))
-    num_layers = verify_tap_layer(args.hf_dir, proj_dict, tokenizer)
+    # Exact ComfyUI llama.py semantics: intermediate_output=[tap] captures x BEFORE layers[tap], i.e. layers[0..tap-1]
+    num_layers = int(proj_dict["tap"])
+    print(f"[Tap] Using exact ComfyUI tap={num_layers} (layers 0..{num_layers - 1}, unnormalized)")
 
     sd = load_hf_weights(args.hf_dir, max_layers=num_layers)
     model = Qwen3VL4BTappedClipProj(num_layers, proj_dict).eval()
@@ -310,7 +312,6 @@ def main():
         "--weightQuantBits", str(args.quant_bits),
         "--weightQuantAsymmetric",
         "--weightQuantBlock", "128",
-        "--fp16",
     ]
     print("[MNNConvert]", " ".join(cmd))
     subprocess.run(cmd, check=True)
@@ -324,10 +325,9 @@ def main():
 
     # Verify MNN output vs PyTorch FP32 reference
     import MNN.expr as expr
-    mod = expr.load_as_dict(str(mnn_path)) if False else None
     from MNN.nn import load_module_from_file
     mnn_mod = load_module_from_file(str(mnn_path), ["input_ids"], ["text_embeds"])
-    v_in = expr.const(dummy_ids.numpy().astype(np.int32), list(dummy_ids.shape), expr.NCHW)
+    v_in = expr.const(dummy_ids.numpy().astype(np.int32).tolist(), list(dummy_ids.shape), expr.NCHW, expr.int)
     mnn_out = mnn_mod.onForward([v_in])[0].read()
     cos_all = float(F.cosine_similarity(
         torch.from_numpy(ref_out[:, 1:, :]).reshape(-1),

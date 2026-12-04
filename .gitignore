@@ -1,0 +1,31 @@
+# Large model weights & binaries (host on Hugging Face instead of GitHub)
+work_models/
+mnn_out/
+*.mnn
+*.mnn.weight
+*.gguf
+*.safetensors
+*.onnx
+*.onnx.data
+*.bin
+*.so
+*.apk
+*.aab
+
+# Raw frame dumps (keep benchmark_report.json)
+benchmark_videos/*/
+benchmark_videos/*.mp4
+
+# Android / Gradle build outputs
+android-app/.gradle/
+android-app/.idea/
+android-app/local.properties
+android-app/build/
+android-app/app/build/
+android-app/app/.cxx/
+android-app/app/src/main/jniLibs/
+
+# Python / OS
+__pycache__/
+*.pyc
+.DS_Store

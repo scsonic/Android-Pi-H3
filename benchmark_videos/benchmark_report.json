@@ -1,0 +1,44 @@
+[
+  {
+    "name": "01_sports_basketball",
+    "seed": 101,
+    "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic sports photography, a basketball player jumping high for a powerful slam dunk on an outdoor sunset court with warm orange sky, dynamic camera tracking.\n\noverall_soundscape: Sneakers squeaking on asphalt, crowd cheering, net swishing.\n\nnon_diegetic_music: Energetic upbeat sports drums.",
+    "resolution": "416x256",
+    "megapixel": 0.106,
+    "frames": 120,
+    "duration_sec": 5,
+    "steps": 2,
+    "success": true,
+    "compute_seconds": 931.2,
+    "mp4_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/01_sports_basketball.mp4",
+    "keyframe_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/01_sports_basketball/frame_0060.png"
+  },
+  {
+    "name": "02_sports_surfing",
+    "seed": 202,
+    "prompt": "integrated_multimodal_description: [Shot 1] Live-action, action camera shot, a skilled surfer carving across a huge bright turquoise ocean wave with white sea spray flying in bright morning sunlight.\n\noverall_soundscape: Crashing ocean waves and rushing water.\n\nnon_diegetic_music: Uplifting acoustic guitar.",
+    "resolution": "416x256",
+    "megapixel": 0.106,
+    "frames": 120,
+    "duration_sec": 5,
+    "steps": 2,
+    "success": true,
+    "compute_seconds": 925.89,
+    "mp4_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/02_sports_surfing.mp4",
+    "keyframe_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/02_sports_surfing/frame_0060.png"
+  },
+  {
+    "name": "03_driving_mountain",
+    "seed": 303,
+    "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic aerial drone tracking shot, a sleek bright red sports car speeding along a winding coastal mountain highway at golden hour overlooking the blue ocean.\n\noverall_soundscape: Deep sports car engine roaring and rushing wind.\n\nnon_diegetic_music: Driving electronic synth beat.",
+    "resolution": "416x256",
+    "megapixel": 0.106,
+    "frames": 120,
+    "duration_sec": 5,
+    "steps": 2,
+    "success": true,
+    "compute_seconds": 915.87,
+    "mp4_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/03_driving_mountain.mp4",
+    "keyframe_path": "/Users/scsonic/Documents/Android-Pi-H3/benchmark_videos/03_driving_mountain/frame_0060.png"
+  }
+]

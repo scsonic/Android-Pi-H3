@@ -179,8 +179,8 @@ class SolH3DwdRefinerAligned(nn.Module):
     def forward(self, video_features: torch.Tensor) -> torch.Tensor:
         # video_features: [1, 1, Ht, Wt, 5376]
         B, T, Ht, Wt, _ = video_features.shape
-        # 1. Apply MiniMaxH3DWDAdaLayerNormOut (RMSNorm without affine + scale/shift)
-        h = video_features * torch.rsqrt(video_features.pow(2).mean(dim=-1, keepdim=True) + 1e-5)
+        # 1. Apply MiniMaxH3DWDAdaLayerNormOut (AdaLayerNormContinuous: LayerNorm without affine + scale/shift)
+        h = F.layer_norm(video_features, (5376,), eps=1e-5)
         h = h * (1.0 + self.dwd_scale) + self.dwd_shift
 
         # 2. Expand to 2x2 Sol tokens of dim 2048 in (Ht*2, Wt*2) spatial grid

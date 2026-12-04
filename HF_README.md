@@ -17,11 +17,11 @@ tags:
 
 # MiniMax-H3 / pi-H3 1.5 (2-Step DWD) — MNN Mobile Weights (INT8 & INT4)
 
-Pre-converted **MNN** weights for running **pi-H3 1.5 (MiniMax-H3 FL2VA Pruned 20B + 2-Step `pi-Flow v2` + `SolH3DWDHead` Decoder-Free Pixel Refiner)** directly on **Android (OpenCL)** and **iOS (Metal / CoreML)** with strict 1-layer streaming.
+Pre-converted **MNN** weights for running **pi-H3 1.5 (`MiniMax-H3 FL2VA Pruned 20B` + `2-Step pi-Flow v2` + `SolH3DWDHead` Decoder-Free Pixel Refiner)** directly on **Android (OpenCL)** and **iOS (Metal / CoreML)** with strict 1-layer streaming.
 
 - **Android App, Converters & Live Demos**: [github.com/scsonic/Android-Pi-H3](https://github.com/scsonic/Android-Pi-H3)
+- **Download Latest Android APK (GitHub Releases)**: [Android-Pi-H3 Releases](https://github.com/scsonic/Android-Pi-H3/releases)
 - **MNN Layer-Streaming OpenCL Engine**: [github.com/scsonic/MNN (`br-PiH3-android`)](https://github.com/scsonic/MNN/tree/br-PiH3-android)
-- **Download Android APK (GitHub Releases)**: [Android-Pi-H3 Releases](https://github.com/scsonic/Android-Pi-H3/releases)
 
 ---
 
@@ -30,11 +30,34 @@ Pre-converted **MNN** weights for running **pi-H3 1.5 (MiniMax-H3 FL2VA Pruned 2
 | Folder | Contents | Size | Target Device |
 |---|---|---:|---|
 | `common/` | `dit_in_proj.mnn`, `video_vae_encoder.mnn`, `attn_tile.mnn`, `adaln_t_table.bin`, `tokenizer.txt` | ~340 MB | Required for all |
-| `text_encoder/` | `qwen3_vl_4b_clipproj_v31_int4.mnn` (+ `.weight`) — exact 24-layer unnormalized `Qwen3-VL-4B` + [`NicoLab28/ClipProj-MiniMax-H3`](https://huggingface.co/NicoLab28/ClipProj-MiniMax-H3) v3.1 + Token-0 `sink_out` (**0.93–0.94 cosine** vs official 32B NVFP4) | 2.85 GB | Android & iOS |
-| `int8/` | 50 split `dit_block_XX_{qkv,ffn}_int8.mnn` (converted from `Q8_0` with full-weight blocks 46–49 DWD overwrites & SwiGLU LoRA alignment) + `token_refiner_int8.mnn` + `dwd_refiner_int8.mnn` (Sol 3D RoPE + LayerNorm) + `dit_out_proj_int8.mnn` | ~20.0 GB | Android 12GB / 16GB RAM (Recommended) |
-| `int4/` | 50 split clean `Q8_0`-sourced `dit_block_XX_{qkv,ffn}_int4.mnn` + `token_refiner_int4.mnn` + `dwd_refiner_int4.mnn` + `dit_out_proj_int4.mnn` | ~10.0 GB | iOS & 8GB–12GB Android |
+| `text_encoder/` | `qwen3_vl_4b_clipproj_v31_int4.mnn` (+ `.weight`) — exact 24-layer unnormalized `Qwen3-VL-4B` + [`NicoLab28/ClipProj-MiniMax-H3`](https://huggingface.co/NicoLab28/ClipProj-MiniMax-H3) v3.1 + Token-0 `sink_out` (**0.928–0.941 cosine** vs official 32B NVFP4) | 2.85 GB | Android & iOS |
+| `int8/` | 50 split `dit_block_XX_{qkv,ffn}_int8.mnn` (converted from `Q8_0` with full-weight blocks 46–49 DWD overwrites & SwiGLU LoRA alignment) + `token_refiner_int8.mnn` + `dwd_refiner_int8.mnn` (Sol 3D RoPE + LayerNorm) + `dit_out_proj_int8.mnn` | ~20.0 GB | Android 12GB / 16GB RAM |
+| `int4/` | 50 split clean `Q8_0`-sourced `dit_block_XX_{qkv,ffn}_int4.mnn` + `token_refiner_int4.mnn` + `dwd_refiner_int4.mnn` + `dit_out_proj_int4.mnn` | ~10.0 GB | iOS & 8GB–16GB Android (**1.20x–1.40x faster**) |
 | `sample_32b_text_bins/` | 5 precomputed official 32B NVFP4 50th-layer unnormalized `text_embeds_32b_*.bin` files + `metadata_32b.json` | ~11 MB | Fast DiT/DWD benchmarking |
-| `demos/` | On-device generated H.264 MP4 benchmark demos (INT8 & INT4) | — | Preview |
+| `demos/` | 16 on-device generated H.264 MP4 benchmark demos (`demos/int8/` & `demos/int4/`) + `benchmark_table.md` | ~4.8 MB | Preview |
+
+---
+
+## On-Device Benchmarks (Snapdragon 8 Gen 2, 16 GB RAM, Adreno 740 OpenCL)
+
+### 1. Five Dynamic-Scene Benchmark (`320×192`, 5.0s = 120 frames @ 24fps, 2-step)
+
+| Scene | INT8 Time (~20 GB) | INT4 Time (~10 GB) | Speedup | Demo MP4s |
+|---|---:|---:|---:|---|
+| `01_sports_basketball` | 698.6s (11.6m) | 590.8s (9.8m) | **1.18x** | [INT8](demos/int8/01_sports_basketball_int8.mp4) · [INT4](demos/int4/01_sports_basketball_int4.mp4) |
+| `02_sports_surfing` | 691.0s (11.5m) | 576.3s (9.6m) | **1.20x** | [INT8](demos/int8/02_sports_surfing_int8.mp4) · [INT4](demos/int4/02_sports_surfing_int4.mp4) |
+| `03_driving_mountain` | 692.7s (11.5m) | 578.2s (9.6m) | **1.20x** | [INT8](demos/int8/03_driving_mountain_int8.mp4) · [INT4](demos/int4/03_driving_mountain_int4.mp4) |
+| `04_nature_waterfall` | 698.0s (11.6m) | 580.1s (9.7m) | **1.20x** | [INT8](demos/int8/04_nature_waterfall_int8.mp4) · [INT4](demos/int4/04_nature_waterfall_int4.mp4) |
+| `05_city_cyberpunk_rain` | 695.0s (11.6m) | 580.7s (9.7m) | **1.20x** | [INT8](demos/int8/05_city_cyberpunk_rain_int8.mp4) · [INT4](demos/int4/05_city_cyberpunk_rain_int4.mp4) |
+| **5-Scene Average** | **695.1s (11.6m)** | **581.2s (9.7m)** | **1.20x** | [Benchmark Table](demos/benchmark_table.md) |
+
+### 2. Multi-Resolution Scaling (`03_driving_mountain`, 2.0s = 48 frames @ 24fps, 2-step)
+
+| Preset | Resolution | Megapixels | Frames | INT8 Time | INT4 Time | Speedup | Demo MP4s |
+|---|---|---:|---:|---:|---:|---:|---|
+| `res_256x160_2s` | 256×160 | 0.041 MP | 48 (2.0s) | 340.0s (5.7m) | 243.3s (4.1m) | **1.40x** | [INT8](demos/int8/res_256x160_2s_int8.mp4) · [INT4](demos/int4/res_256x160_2s_int4.mp4) |
+| `res_320x192_2s` | 320×192 | 0.061 MP | 48 (2.0s) | 399.5s (6.7m) | 293.4s (4.9m) | **1.36x** | [INT8](demos/int8/res_320x192_2s_int8.mp4) · [INT4](demos/int4/res_320x192_2s_int4.mp4) |
+| `res_416x256_2s` | 416×256 | 0.106 MP | 48 (2.0s) | 527.0s (8.8m) | 413.6s (6.9m) | **1.27x** | [INT8](demos/int8/res_416x256_2s_int8.mp4) · [INT4](demos/int4/res_416x256_2s_int4.mp4) |
 
 ---
 
@@ -57,7 +80,13 @@ Place the downloaded files into:
 ```text
 /sdcard/Android/data/com.example.pih3video/files/PiH3_MNN/
 ```
-Copy all files from `common/`, `text_encoder/`, and either `int8/` (recommended for 12–16 GB RAM devices) or `int4/` (for 8 GB RAM / smaller storage) directly into that folder, then install the APK from [Android-Pi-H3 Releases](https://github.com/scsonic/Android-Pi-H3/releases).
+Copy all files from `common/`, `text_encoder/`, and either `int8/` (12–16 GB RAM) or `int4/` (8–16 GB RAM / faster) directly into that folder, then install the APK from [Android-Pi-H3 Releases](https://github.com/scsonic/Android-Pi-H3/releases).
+
+---
+
+## Support & Multi-Device Testing
+
+We are looking for community support and additional Android / iOS devices (**Snapdragon 8 Elite / 8 Gen 3, Dimensity 9400 / 9300, Exynos, Apple Silicon**) to expand mobile video generation benchmarks and kernel optimizations. Please reach out on [GitHub (`scsonic/Android-Pi-H3`)](https://github.com/scsonic/Android-Pi-H3/issues)!
 
 ---
 

@@ -21,6 +21,46 @@ from safetensors import safe_open
 SOL_NUM_HEADS = 32
 SOL_HEAD_DIM = 64
 SOL_DIM = SOL_NUM_HEADS * SOL_HEAD_DIM  # 2048
+SOL_ROPE_THETA = 100.0
+SOL_ROPE_DIM = 48  # int(64 * 0.75) -> 24 cos/sin pairs (8 freqs x 3 axes)
+SOL_WINDOW = 16
+SOL_BLOCK = 5
+SOL_T_SHIFT = 2
+SOL_TIME_NORM = 5.0
+
+
+def build_sol_rope(H: torch.Tensor, W: torch.Tensor, s: int, st: int, inv_freq: torch.Tensor):
+    """Exact Sol-H3 3D rotary pos embed for T=1 latent frame, spatial grid (H, W).
+    Returns cos, sin of shape [1, 1, H*W, 24] ready to broadcast over [B, 32, L, 24].
+    """
+    lt = torch.tensor([(0 + st) % SOL_BLOCK], dtype=torch.float32)
+    ly = torch.remainder(torch.arange(H, dtype=torch.float32) + float(s), float(SOL_WINDOW))
+    lx = torch.remainder(torch.arange(W, dtype=torch.float32) + float(s), float(SOL_WINDOW))
+    t = (lt + 0.5) / SOL_TIME_NORM * 2.0 - 1.0      # [1]
+    hy = (ly + 0.5) / float(SOL_WINDOW) * 2.0 - 1.0  # [H]
+    wx = (lx + 0.5) / float(SOL_WINDOW) * 2.0 - 1.0  # [W]
+    # Broadcast to [H, W, 3] without torch.meshgrid (cleaner ONNX graph)
+    t_grid = t.view(1, 1, 1).expand(1, H, W)
+    y_grid = hy.view(1, H, 1).expand(1, H, W)
+    x_grid = wx.view(1, 1, W).expand(1, H, W)
+    grid = torch.stack([t_grid, y_grid, x_grid], dim=-1).reshape(1, -1, 3)  # [1, H*W, 3]
+    angles = (2.0 * math.pi) * grid.unsqueeze(-1) * inv_freq.view(1, 1, 1, -1)  # [1, H*W, 3, 8]
+    angles = angles.reshape(1, 1, -1, SOL_ROPE_DIM // 2)  # [1, 1, H*W, 24]
+    return torch.cos(angles), torch.sin(angles)
+
+
+def apply_sol_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    """Rotate first 48 dims of spatial tokens (all except last 5 global tokens) in [B, 32, L, 64]."""
+    spatial = x[:, :, :-5, :]
+    glob = x[:, :, -5:, :]
+    half = SOL_ROPE_DIM // 2  # 24
+    first = spatial[:, :, :, :half]
+    second = spatial[:, :, :, half:SOL_ROPE_DIM]
+    rest = spatial[:, :, :, SOL_ROPE_DIM:]
+    rot_first = first * cos - second * sin
+    rot_second = second * cos + first * sin
+    spatial_rot = torch.cat([rot_first, rot_second, rest], dim=-1)
+    return torch.cat([spatial_rot, glob], dim=2)
 
 
 class AttnTileOp(nn.Module):
@@ -31,6 +71,56 @@ class AttnTileOp(nn.Module):
         scores = torch.matmul(q_chunk, k.transpose(-2, -1)) * scale
         probs = F.softmax(scores, dim=-1)
         return torch.matmul(probs, v)
+
+
+class TokenRefinerBlock(nn.Module):
+    """Exact MiniMaxH3TokenRefinerBlock (no RoPE, no AdaLN, RMSNorm + QK-RMSNorm + SwiGLU)."""
+    def __init__(self, hidden_size: int = 5376, num_heads: int = 56, head_dim: int = 128, ffn_dim: int = 14336):
+        super().__init__()
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.norm1 = nn.Parameter(torch.ones(hidden_size))
+        self.q_norm = nn.Parameter(torch.ones(head_dim))
+        self.k_norm = nn.Parameter(torch.ones(head_dim))
+        self.qkv_proj = nn.Linear(hidden_size, 3 * num_heads * head_dim, bias=False)
+        self.out_proj = nn.Linear(num_heads * head_dim, hidden_size, bias=False)
+        self.norm2 = nn.Parameter(torch.ones(hidden_size))
+        self.fc1 = nn.Linear(hidden_size, 2 * ffn_dim, bias=False)
+        self.fc2 = nn.Linear(ffn_dim, hidden_size, bias=False)
+
+    @staticmethod
+    def rms_norm(x: torch.Tensor, w: torch.Tensor, eps: float = 1e-5) -> torch.Tensor:
+        return x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps) * w
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, L, D = x.shape
+        h = self.rms_norm(x, self.norm1)
+        qkv = self.qkv_proj(h)
+        q, k, v = qkv.chunk(3, dim=-1)
+        q = self.rms_norm(q.view(B, L, self.num_heads, self.head_dim), self.q_norm).transpose(1, 2)
+        k = self.rms_norm(k.view(B, L, self.num_heads, self.head_dim), self.k_norm).transpose(1, 2)
+        v = v.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        attn = F.scaled_dot_product_attention(q, k, v)
+        attn = attn.transpose(1, 2).contiguous().view(B, L, self.num_heads * self.head_dim)
+        x = x + self.out_proj(attn)
+
+        h2 = self.rms_norm(x, self.norm2)
+        g, u = self.fc1(h2).chunk(2, dim=-1)
+        x = x + self.fc2(F.silu(g) * u)
+        return x
+
+
+class MiniMaxH3TokenRefinerMNN(nn.Module):
+    def __init__(self, hidden_size: int = 5376):
+        super().__init__()
+        self.blocks = nn.ModuleList([TokenRefinerBlock(hidden_size) for _ in range(2)])
+        self.final_norm = nn.Parameter(torch.ones(hidden_size))
+
+    def forward(self, text_embeds: torch.Tensor) -> torch.Tensor:
+        x = text_embeds
+        for blk in self.blocks:
+            x = blk(x)
+        return x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + 1e-5) * self.final_norm
 
 
 class SolH3BlockAligned(nn.Module):
@@ -50,7 +140,7 @@ class SolH3BlockAligned(nn.Module):
         y = x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)
         return y if w is None else y * w
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
         # x: [1, L, 2048] (includes 5 global tokens appended at the end)
         B, L, D = x.shape
         h = self.rms_norm(x, self.norm1)
@@ -59,6 +149,8 @@ class SolH3BlockAligned(nn.Module):
         q = self.rms_norm(qkv[:, :, :, 0, :]).transpose(1, 2)  # [B, 32, L, 64]
         k = self.rms_norm(qkv[:, :, :, 1, :]).transpose(1, 2)
         v = qkv[:, :, :, 2, :].transpose(1, 2)
+        q = apply_sol_rope(q, cos, sin)
+        k = apply_sol_rope(k, cos, sin)
         attn = F.scaled_dot_product_attention(q, k, v)
         attn = attn.transpose(1, 2).contiguous().view(B, L, D)
         x = x + self.to_out(attn) * self.scale1
@@ -74,6 +166,8 @@ class SolH3DwdRefinerAligned(nn.Module):
         super().__init__()
         self.register_buffer("dwd_scale", torch.from_numpy(dwd_scale.astype(np.float32)))
         self.register_buffer("dwd_shift", torch.from_numpy(dwd_shift.astype(np.float32)))
+        inv_freq = 1.0 / (SOL_ROPE_THETA ** torch.arange(0, 1, 6.0 / SOL_ROPE_DIM, dtype=torch.float32))
+        self.register_buffer("inv_freq", inv_freq)
         self.feature_expand = nn.Linear(5376, 8192, bias=True)
         self.register_tokens = nn.Parameter(torch.zeros(1, 4, SOL_DIM))
         self.blocks = nn.ModuleList([SolH3BlockAligned() for _ in range(8)])
@@ -93,11 +187,18 @@ class SolH3DwdRefinerAligned(nn.Module):
         x = self.feature_expand(h)  # [1, 1, Ht, Wt, 8192]
         x = x.view(B, T, Ht, Wt, 2, 2, SOL_DIM).permute(0, 1, 2, 4, 3, 5, 6).reshape(B, Ht * 2 * Wt * 2, SOL_DIM)
 
+        # 2b. Precompute Sol 3D RoPE for even (s=0, st=0) and odd (s=8, st=2) layers
+        cos_even, sin_even = build_sol_rope(Ht * 2, Wt * 2, 0, 0, self.inv_freq)
+        cos_odd, sin_odd = build_sol_rope(Ht * 2, Wt * 2, SOL_WINDOW // 2, SOL_T_SHIFT, self.inv_freq)
+
         # 3. Append 5 global tokens (4 pretrained register_tokens + 1 zero class token)
         g = torch.cat([self.register_tokens, torch.zeros(1, 1, SOL_DIM, dtype=x.dtype, device=x.device)], dim=1)
         xg = torch.cat([x, g], dim=1)
-        for blk in self.blocks:
-            xg = blk(xg)
+        for idx, blk in enumerate(self.blocks):
+            if idx % 2 == 0:
+                xg = blk(xg, cos_even, sin_even)
+            else:
+                xg = blk(xg, cos_odd, sin_odd)
         x = xg[:, :-5, :]
         x = self.norm_out(x)
 
@@ -251,6 +352,49 @@ def main():
     wt = Path(str(dwd_mnn) + ".weight")
     tot = (dwd_mnn.stat().st_size + (wt.stat().st_size if wt.exists() else 0)) / 1e6
     print(f"[OK] {dwd_mnn.name} total={tot:.1f} MB")
+
+    # 4. Export 2-layer MiniMaxH3TokenRefiner (token_refiner_int4.mnn) from GGUF
+    def load_gguf_tensor(name: str) -> torch.Tensor:
+        arr = gguf.quants.dequantize(tmap[name].data, tmap[name].tensor_type).astype(np.float32)
+        return torch.from_numpy(np.ascontiguousarray(arr))
+
+    refiner = MiniMaxH3TokenRefinerMNN().eval()
+    with torch.no_grad():
+        for i in range(2):
+            p = f"token_refiner.blocks.{i}"
+            blk = refiner.blocks[i]
+            blk.norm1.copy_(load_gguf_tensor(f"{p}.norm1.weight"))
+            blk.norm2.copy_(load_gguf_tensor(f"{p}.norm2.weight"))
+            blk.q_norm.copy_(load_gguf_tensor(f"{p}.attn.q_norm.weight"))
+            blk.k_norm.copy_(load_gguf_tensor(f"{p}.attn.k_norm.weight"))
+            blk.qkv_proj.weight.copy_(load_gguf_tensor(f"{p}.attn.qkv_proj.weight"))
+            blk.out_proj.weight.copy_(load_gguf_tensor(f"{p}.attn.out_proj.weight"))
+            blk.fc1.weight.copy_(load_gguf_tensor(f"{p}.mlp.fc1.weight"))
+            blk.fc2.weight.copy_(load_gguf_tensor(f"{p}.mlp.fc2.weight"))
+        refiner.final_norm.copy_(load_gguf_tensor("token_refiner.final_norm.weight"))
+
+    tr_onnx = args.output_dir / "_tmp_token_refiner.onnx"
+    tr_mnn = args.output_dir / "token_refiner_int4.mnn"
+    torch.onnx.export(
+        refiner,
+        (torch.randn(1, 32, 5376),),
+        str(tr_onnx),
+        input_names=["text_embeds"],
+        output_names=["refined_text"],
+        dynamic_axes={"text_embeds": {1: "seq_len"}, "refined_text": {1: "seq_len"}},
+        opset_version=17,
+        dynamo=False,
+    )
+    subprocess.run(
+        [args.mnn_convert, "-f", "ONNX", "--modelFile", str(tr_onnx), "--MNNModel", str(tr_mnn),
+         "--bizCode", "pih3", "--weightQuantBits", "4", "--weightQuantAsymmetric", "--weightQuantBlock", "128"],
+        check=True,
+    )
+    for tmp in args.output_dir.glob("_tmp_token_refiner*"):
+        tmp.unlink(missing_ok=True)
+    tr_wt = Path(str(tr_mnn) + ".weight")
+    tr_tot = (tr_mnn.stat().st_size + (tr_wt.stat().st_size if tr_wt.exists() else 0)) / 1e6
+    print(f"[OK] {tr_mnn.name} total={tr_tot:.1f} MB")
 
 
 if __name__ == "__main__":

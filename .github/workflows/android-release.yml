@@ -1,0 +1,102 @@
+name: Android Pi-H3 CI & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v0.1.0) to publish a GitHub Release'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_NDK_VERSION: "27.0.12077973"
+    steps:
+      - name: Checkout Android-Pi-H3
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android NDK & Ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build cmake
+          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager "ndk;${ANDROID_NDK_VERSION}" > /dev/null
+
+      - name: Checkout scsonic/MNN (br-PiH3-android)
+        uses: actions/checkout@v4
+        with:
+          repository: scsonic/MNN
+          ref: br-PiH3-android
+          path: mnn-src
+          fetch-depth: 1
+
+      - name: Build MNN ARM64 OpenCL + Diffusion Engine
+        run: |
+          NDK_ROOT="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}"
+          cmake -S mnn-src -B mnn-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK_ROOT}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMNN_OPENCL=ON \
+            -DMNN_ARM82=ON \
+            -DMNN_LOW_MEMORY=ON \
+            -DMNN_BUILD_OPENCV=ON \
+            -DMNN_IMGCODECS=ON \
+            -DMNN_BUILD_DIFFUSION=ON \
+            -DMNN_SEP_BUILD=OFF
+          cmake --build mnn-build --target MNN MNN_CL MNN_Express MNNOpenCV diffusion -j $(nproc)
+
+          JNI_DIR="android-app/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "${JNI_DIR}"
+          find mnn-build -name "libMNN*.so" -o -name "libdiffusion.so" | while read -r f; do
+            cp -f "$f" "${JNI_DIR}/"
+          done
+          cp -f "${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "${JNI_DIR}/"
+          ls -lh "${JNI_DIR}"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Run Unit Tests & Build APKs
+        working-directory: android-app
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Pi-H3-APKs
+          path: |
+            android-app/app/build/outputs/apk/debug/*.apk
+            android-app/app/build/outputs/apk/release/*.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
+          name: "Android Pi-H3 ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            android-app/app/build/outputs/apk/debug/app-debug.apk
+            android-app/app/build/outputs/apk/release/app-release-unsigned.apk

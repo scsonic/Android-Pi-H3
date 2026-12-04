@@ -92,6 +92,7 @@ def export_adaln_table(reader, adapter_path: Optional[Path], output_dir: Path, n
             w_key = f"blocks.{layer_idx}.adaln_proj.linear.weight"
             b_key = f"blocks.{layer_idx}.adaln_proj.linear.bias"
             ad_w_key = f"transformer_blocks.{layer_idx}.adaln_proj.linear.weight"
+            ad_b_key = f"transformer_blocks.{layer_idx}.adaln_proj.linear.bias"
 
             w = dequant_gguf_tensor(tmap[w_key])
             if w.shape[0] == 8:
@@ -99,6 +100,8 @@ def export_adaln_table(reader, adapter_path: Optional[Path], output_dir: Path, n
             if adapter_f is not None and ad_w_key in adapter_f.keys():
                 w = adapter_f.get_tensor(ad_w_key).astype(np.float32)
             b = dequant_gguf_tensor(tmap[b_key]) if b_key in tmap else np.zeros(96768, dtype=np.float32)
+            if adapter_f is not None and ad_b_key in adapter_f.keys():
+                b = adapter_f.get_tensor(ad_b_key).astype(np.float32)
             for bi, t_val in enumerate(t_bins):
                 temb = lerp_temb(t_table, float(t_val))
                 mod_vec = (w @ temb) + b  # (96768,) = (3_modalities, 6, 5376)
@@ -129,10 +132,25 @@ def merge_pih3_lora_into_layer(weights: Dict[str, np.ndarray], adapter_f, layer_
     prefix = f"transformer_blocks.{layer_idx}."
     adapter_keys = set(adapter_f.keys())
     merged = 0
+    overwritten = 0
     for ad_sub, gguf_key in key_map.items():
         ka = f"{prefix}{ad_sub}.lora_A.weight"
         kb = f"{prefix}{ad_sub}.lora_B.weight"
-        if ka in adapter_keys and kb in adapter_keys and gguf_key in weights:
+        kw = f"{prefix}{ad_sub}.weight"
+        if kw in adapter_keys and gguf_key in weights:
+            # Blocks 46..49 in pi-H3 1.5 DWD are FULL-WEIGHT fine-tuned for the pixel refiner!
+            full_w = adapter_f.get_tensor(kw).astype(np.float32)
+            if ad_sub == "ff.net.0.proj":
+                half = full_w.shape[0] // 2
+                full_w = np.concatenate([full_w[half:], full_w[:half]], axis=0)
+            w = weights[gguf_key]
+            if full_w.shape == w.shape:
+                weights[gguf_key] = full_w
+                overwritten += 1
+            elif full_w.T.shape == w.shape:
+                weights[gguf_key] = full_w.T
+                overwritten += 1
+        elif ka in adapter_keys and kb in adapter_keys and gguf_key in weights:
             A = adapter_f.get_tensor(ka).astype(np.float32)
             B = adapter_f.get_tensor(kb).astype(np.float32)
             delta = B @ A
@@ -147,7 +165,7 @@ def merge_pih3_lora_into_layer(weights: Dict[str, np.ndarray], adapter_f, layer_
             elif delta.T.shape == w.shape:
                 weights[gguf_key] = w + delta.T
                 merged += 1
-    print(f"  [Layer {layer_idx:02d}] Merged {merged}/3 pi-H3 1.5 LoRA matrices", flush=True)
+    print(f"  [Layer {layer_idx:02d}] Merged {merged}/3 LoRA, Overwrote {overwritten}/3 full-weight DWD matrices", flush=True)
     return weights
 
 
@@ -272,6 +290,7 @@ def main():
     parser.add_argument("--mnn-convert", type=str, default=shutil.which("MNNConvert") or "/Users/scsonic/miniconda3/bin/MNNConvert")
     parser.add_argument("--start-layer", type=int, default=0)
     parser.add_argument("--end-layer", type=int, default=NUM_LAYERS)
+    parser.add_argument("--force-adaln", action="store_true")
     parser.add_argument("--push-to-phone", action="store_true")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -287,7 +306,7 @@ def main():
 
     phone_dir = "/sdcard/Android/data/com.example.pih3video/files/PiH3_MNN/"
 
-    if args.start_layer == 0:
+    if args.start_layer == 0 or args.force_adaln:
         adaln_bin = export_adaln_table(reader, args.adapter, args.output_dir, NUM_LAYERS)
         if args.push_to_phone:
             subprocess.run(["adb", "push", str(adaln_bin), phone_dir], check=True)

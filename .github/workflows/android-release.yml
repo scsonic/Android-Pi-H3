@@ -59,6 +59,7 @@ jobs:
             -DMNN_LOW_MEMORY=ON \
             -DMNN_BUILD_OPENCV=ON \
             -DMNN_IMGCODECS=ON \
+            -DMNN_BUILD_LLM=ON \
             -DMNN_BUILD_DIFFUSION=ON \
             -DMNN_SEP_BUILD=ON
           cmake --build mnn-build --target MNN MNN_CL MNN_Express MNNOpenCV diffusion -j $(nproc)

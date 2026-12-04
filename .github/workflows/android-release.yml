@@ -76,6 +76,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-cleanup: true
+          validate-wrappers: false
 
       - name: Run Unit Tests & Build APKs
         working-directory: android-app

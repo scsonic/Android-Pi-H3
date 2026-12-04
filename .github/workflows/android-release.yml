@@ -66,7 +66,7 @@ jobs:
 
           JNI_DIR="android-app/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "${JNI_DIR}"
-          find mnn-build -name "libMNN*.so" -o -name "libdiffusion.so" | while read -r f; do
+          find mnn-build -name "libMNN*.so" -o -name "libdiffusion.so" -o -name "libllm.so" | while read -r f; do
             cp -f "$f" "${JNI_DIR}/"
           done
           cp -f "${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "${JNI_DIR}/"

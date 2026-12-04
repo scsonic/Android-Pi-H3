@@ -1,7 +1,16 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(pih3_jni LANGUAGES CXX)
 
-set(MNN_ROOT "/Users/scsonic/Documents/MNN")
+if(DEFINED ENV{MNN_ROOT} AND EXISTS "$ENV{MNN_ROOT}/include")
+    set(MNN_ROOT "$ENV{MNN_ROOT}")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../mnn-src/include")
+    get_filename_component(MNN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../mnn-src" ABSOLUTE)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../MNN/include")
+    get_filename_component(MNN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../MNN" ABSOLUTE)
+else()
+    set(MNN_ROOT "/Users/scsonic/Documents/MNN")
+endif()
+message(STATUS "Using MNN_ROOT=${MNN_ROOT}")
 set(MNN_JNI_LIBS "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 
 add_library(MNN SHARED IMPORTED)

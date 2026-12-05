@@ -12,10 +12,11 @@ mnn_out/
 *.apk
 *.aab
 
-# Raw frame dumps (keep demos/ MP4s & benchmark summaries)
+# Raw frame dumps & local demo videos (do not publish until approved)
 benchmark_videos/*/
 benchmark_videos/*.mp4
 release_benchmarks/
+demos/
 
 # Android / Gradle build outputs
 android-app/.gradle/

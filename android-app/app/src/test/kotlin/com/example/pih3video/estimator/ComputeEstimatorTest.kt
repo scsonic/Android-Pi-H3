@@ -11,10 +11,10 @@ import org.junit.Test
 class ComputeEstimatorTest {
 
     @Test
-    fun estimate_halfMegapixel_5s_2step_matchesExpectedRanges() {
+    fun estimate_halfMegapixel_5s_2step_matchesCalibratedRanges() {
         val settings = AppSettings(
             selectedGpuPresetId = "sd8_elite",
-            sustainedEfficiency = 0.55,
+            sustainedEfficiency = 0.58,
             ufsReadGBs = 4.0,
             quantMode = QuantMode.INT4,
             ffnChunkSize = 2048
@@ -34,13 +34,38 @@ class ComputeEstimatorTest {
         assertEquals(0, est.height % 32)
         assertEquals(120, est.frames)
         assertTrue("Expected ~15k video tokens, got ${est.videoTokens}", est.videoTokens in 14_000..16_500)
-        assertTrue("Expected ~1800-2100 TFLOPs, got ${est.totalTflops}", est.totalTflops in 1600.0..2300.0)
-        assertTrue("Expected min free RAM ~1.8-2.6 GB, got ${est.minFreeRamGb}", est.minFreeRamGb in 1.7..2.7)
-        assertTrue("Expected > 600s on mobile GPU, got ${est.estimatedTotalSeconds}", est.estimatedTotalSeconds > 500L)
+        assertTrue("Expected ~1700-2300 TFLOPs, got ${est.totalTflops}", est.totalTflops in 1600.0..2350.0)
+        // Calibrated FP32 OpenCL peak RAM at 0.5MP 5s INT4 should be ~3.3-4.0 GB
+        assertTrue("Expected min free RAM ~3.3-4.0 GB, got ${est.minFreeRamGb}", est.minFreeRamGb in 3.2..4.1)
+        assertTrue("Expected > 2000s on mobile GPU, got ${est.estimatedTotalSeconds}", est.estimatedTotalSeconds > 2000L)
     }
 
     @Test
-    fun estimate_int8_usesMoreRamThanInt4() {
+    fun estimate_sd8Gen2_832x480_2s_matchesMeasuredDeviceProfile() {
+        val sd8Gen2 = AppSettings(
+            selectedGpuPresetId = "sd8_gen2",
+            sustainedEfficiency = 0.52,
+            ufsReadGBs = 3.2,
+            quantMode = QuantMode.INT4,
+            ffnChunkSize = 2048
+        )
+        // 0.40 MP @ 16:9 -> 832x480 (measured: 1532s, 2.84 GB peak RAM)
+        val est = ComputeEstimator.estimate(
+            mode = GenerationMode.I2VA,
+            megapixel = 0.40,
+            aspectRatio = AspectRatioOption.LANDSCAPE_16_9,
+            durationSec = 2,
+            steps = 2,
+            enableAudio = true,
+            settings = sd8Gen2
+        )
+        assertTrue("RAM upper bound must cover measured 2.84 GB, got ${est.minFreeRamGb}", est.minFreeRamGb in 2.90..3.30)
+        assertTrue("Time estimate should be within ~20% of measured 1532s, got ${est.estimatedTotalSeconds}", est.estimatedTotalSeconds in 1250L..1850L)
+        assertEquals(RamRiskLevel.SAFE, est.ramRiskLevel)
+    }
+
+    @Test
+    fun estimate_int8_usesMoreRamThanInt4_atHighResolution() {
         val int4 = ComputeEstimator.estimate(
             GenerationMode.T2VA, 0.5, AspectRatioOption.SQUARE_1_1, 5, 2, true,
             AppSettings(quantMode = QuantMode.INT4)
@@ -49,6 +74,6 @@ class ComputeEstimatorTest {
             GenerationMode.T2VA, 0.5, AspectRatioOption.SQUARE_1_1, 5, 2, true,
             AppSettings(quantMode = QuantMode.INT8)
         )
-        assertTrue(int8.minFreeRamGb > int4.minFreeRamGb)
+        assertTrue("Expected INT8 RAM (${int8.minFreeRamGb}) > INT4 RAM (${int4.minFreeRamGb})", int8.minFreeRamGb > int4.minFreeRamGb)
     }
 }

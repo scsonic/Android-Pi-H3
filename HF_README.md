@@ -59,6 +59,18 @@ Pre-converted **MNN** weights for running **pi-H3 1.5 (`MiniMax-H3 FL2VA Pruned 
 | `res_320x192_2s` | 320×192 | 0.061 MP | 48 (2.0s) | 399.5s (6.7m) | 293.4s (4.9m) | **1.36x** | [INT8](demos/int8/res_320x192_2s_int8.mp4) · [INT4](demos/int4/res_320x192_2s_int4.mp4) |
 | `res_416x256_2s` | 416×256 | 0.106 MP | 48 (2.0s) | 527.0s (8.8m) | 413.6s (6.9m) | **1.27x** | [INT8](demos/int8/res_416x256_2s_int8.mp4) · [INT4](demos/int4/res_416x256_2s_int4.mp4) |
 
+### 3. CC0 Image-to-Video (I2V) & High-Resolution Peak RAM Profiling (Live 4B Text Encoder + INT4, 2.0s = 48 frames)
+
+| Case | Resolution (MP) | Video Tokens | INT4 Time | Measured Peak RAM | `dwd_decode` Peak | Demo MP4 |
+|---|---|---:|---:|---:|---:|---|
+| `i2v_01_waterfall` | 320×192 (0.061) | 720 | 310.9s (5.2m) | **2.83 GB** | 0.42 GB | [MP4](demos/i2v/i2v_01_waterfall_320x192.mp4) |
+| `i2v_02_mountain_lake` | 320×192 (0.061) | 720 | 303.9s (5.1m) | **2.84 GB** | 0.47 GB | [MP4](demos/i2v/i2v_02_mountain_lake_320x192.mp4) |
+| `i2v_03_cat_portrait` | 320×192 (0.061) | 720 | 301.5s (5.0m) | **2.84 GB** | 0.45 GB | [MP4](demos/i2v/i2v_03_cat_portrait_320x192.mp4) |
+| `hires_01_waterfall` | 512×320 (0.164) | 1,920 | 595.9s (9.9m) | **2.83 GB** | 0.92 GB | [MP4](demos/i2v/hires_01_waterfall_512x320.mp4) |
+| `hires_02_mountain_lake` | 640×384 (0.246) | 2,880 | 844.5s (14.1m) | **2.83 GB** | 1.01 GB | [MP4](demos/i2v/hires_02_mountain_lake_640x384.mp4) |
+| `hires_03_cat_portrait` | 768×448 (0.344) | 4,032 | 1271.4s (21.2m) | **2.83 GB** | 1.27 GB | [MP4](demos/i2v/hires_03_cat_portrait_768x448.mp4) |
+| `hires_04_waterfall` | **832×480 (0.399)** | **4,680** | **1532.4s (25.5m)** | **2.84 GB** | **2.23 GB** | [MP4](demos/i2v/hires_04_waterfall_832x480.mp4) |
+
 ---
 
 ## Key Technical Highlights

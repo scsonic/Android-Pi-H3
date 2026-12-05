@@ -1,0 +1,23 @@
+[
+  {
+    "name": "cc0_01_waterfall",
+    "wikimedia_title": "File:Small waterfall in a sunny forest (Unsplash).jpg",
+    "license": "CC0",
+    "source_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a4/Small_waterfall_in_a_sunny_forest_%28Unsplash%29.jpg/960px-Small_waterfall_in_a_sunny_forest_%28Unsplash%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "local_file": "/Users/scsonic/Documents/Android-Pi-H3/demos/i2v_inputs/cc0_01_waterfall.png"
+  },
+  {
+    "name": "cc0_02_mountain_lake",
+    "wikimedia_title": "File:Mountain lake (Unsplash).jpg",
+    "license": "CC0",
+    "source_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5b/Mountain_lake_%28Unsplash%29.jpg/960px-Mountain_lake_%28Unsplash%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "local_file": "/Users/scsonic/Documents/Android-Pi-H3/demos/i2v_inputs/cc0_02_mountain_lake.png"
+  },
+  {
+    "name": "cc0_03_cat_portrait",
+    "wikimedia_title": "File:Cat (Unsplash).jpg",
+    "license": "CC0",
+    "source_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Cat_%28Unsplash%29.jpg/960px-Cat_%28Unsplash%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "local_file": "/Users/scsonic/Documents/Android-Pi-H3/demos/i2v_inputs/cc0_03_cat_portrait.png"
+  }
+]

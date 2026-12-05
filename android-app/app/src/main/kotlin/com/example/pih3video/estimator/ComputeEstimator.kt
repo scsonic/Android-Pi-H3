@@ -9,9 +9,9 @@ import kotlin.math.max
 import kotlin.math.roundToLong
 
 enum class RamRiskLevel(val label: String) {
-    SAFE("8GB / 12GB 皆可"),
-    TIGHT("建議 12GB RAM（8GB 邊緣）"),
-    HIGH_RISK("需 12GB+ RAM")
+    SAFE("12GB 順跑 / 8GB 需清背景"),
+    TIGHT("建議 12GB RAM（8GB 易 OOM）"),
+    HIGH_RISK("需 12GB–16GB RAM")
 }
 
 data class ComputeEstimate(
@@ -26,7 +26,10 @@ data class ComputeEstimate(
     val ioSeconds: Double,
     val estimatedTotalSeconds: Long,
     val minFreeRamGb: Double,
-    val ramRiskLevel: RamRiskLevel
+    val ramRiskLevel: RamRiskLevel,
+    val textEncoderPeakRamGb: Double = 2.85,
+    val ditPeakRamGb: Double = 0.0,
+    val dwdPeakRamGb: Double = 0.0
 ) {
     fun formatDuration(): String {
         val sec = estimatedTotalSeconds.coerceAtLeast(1L)
@@ -44,20 +47,30 @@ data class ComputeEstimate(
 }
 
 /**
- * Physics-based FLOPs & Minimum Free RAM estimator for
- * pi-H3 (MiniMax-H3 FL2VA Pruned 20B + 2/4-Step DWD + Qwen3-VL-4B).
+ * Hardware-calibrated FLOPs & Minimum Free RAM estimator for
+ * pi-H3 1.5 (MiniMax-H3 FL2VA Pruned 20B + 2/4-Step DWD + Qwen3-VL-4B ClipProj v3.1).
+ *
+ * Calibrated against real on-device Snapdragon 8 Gen 2 (Adreno 740 OpenCL Precision_High)
+ * measurements from 256x160 (0.041 MP) up to 832x480 (0.399 MP) across INT4 & INT8.
  */
 object ComputeEstimator {
     private const val NUM_LAYERS = 50
     private const val HIDDEN_SIZE = 5376.0
-    private const val INNER_DIM = 7168.0         // 56 heads * 128 head_dim
+    private const val INNER_DIM = 7168.0             // 56 heads * 128 head_dim
     private const val FFN_DIM = 14336.0
     private const val PARAMS_PER_LAYER = 385_351_680.0 // Attention (154.1M) + SwiGLU FFN (231.2M)
     private const val FPS = 24
     private const val TEMPORAL_DOWNSAMPLE = 4
     private const val SPATIAL_DOWNSAMPLE = 32
-    private const val AUDIO_TOKENS_PER_SEC = 40  // 32000 Hz / 800 hop
-    private const val DEFAULT_TEXT_TOKENS = 256
+    private const val AUDIO_TOKENS_PER_SEC = 40      // 32000 Hz / 800 hop
+    private const val DEFAULT_TEXT_TOKENS = 128
+
+    // Measured on-device floor: Qwen3-VL-4B ClipProj v3.1 INT4 running in CPU FP32 (VmHWM = 2.835 GB)
+    private const val TEXT_ENCODER_PEAK_RAM_GB = 2.85
+    // Safety headroom for Android binder / graphics allocator spikes
+    private const val RAM_SAFETY_MARGIN_GB = 0.15
+    // MNN OpenCL Precision_High (W4A32 / W8A32 FP32 compute + on-the-fly dequant) ratio vs FP16 peak
+    private const val OPENCL_FP32_EFFICIENCY_RATIO = 0.215
 
     fun estimate(
         mode: GenerationMode,
@@ -69,6 +82,7 @@ object ComputeEstimator {
         settings: AppSettings
     ): ComputeEstimate {
         val (w, h) = aspectRatio.resolveDimensions(megapixel)
+        val actualMp = (w.toDouble() * h.toDouble()) / 1_000_000.0
         val frames = max(4, (durationSec * FPS / 4) * 4)
         val tLat = max(1, frames / TEMPORAL_DOWNSAMPLE)
         val hTok = w / SPATIAL_DOWNSAMPLE
@@ -78,47 +92,53 @@ object ComputeEstimator {
         val totalTokens = videoTokens + audioTokens + DEFAULT_TEXT_TOKENS
 
         // 1. FLOPs calculation (in TFLOPs = 1e12 FLOPs)
-        // Linear projections across 50 pruned layers: 2 * (50 * 385.35M) * N per step
         val linearTflopsPerStep = (2.0 * NUM_LAYERS * PARAMS_PER_LAYER * totalTokens) / 1e12
-        // Self-Attention QK^T + AV across 50 layers: 4 * 50 * N^2 * inner_dim per step
         val attnTflopsPerStep = (4.0 * NUM_LAYERS * totalTokens.toDouble() * totalTokens.toDouble() * INNER_DIM) / 1e12
-        // DWD pixel refiner + Qwen3-VL-4B text encode + optional Video VAE encode overhead
-        val dwdAndAuxTflops = 8.0 + (videoTokens / 1000.0) * 1.2 +
+        val dwdAndAuxTflops = 6.0 + (videoTokens / 1000.0) * 4.5 +
             when (mode) {
                 GenerationMode.T2VA -> 0.0
-                GenerationMode.I2VA -> 2.5
-                GenerationMode.FL2VA -> 5.0
+                GenerationMode.I2VA -> 2.0
+                GenerationMode.FL2VA -> 4.0
             }
-
         val totalTflops = steps * (linearTflopsPerStep + attnTflopsPerStep) + dwdAndAuxTflops
 
-        // 2. Estimated Time = Compute Time + UFS Layer Streaming I/O Time
-        val effectiveTflops = settings.activeEffectiveTflops
-        val computeSeconds = totalTflops / effectiveTflops
-        // Reading 50 layer shards once per step + DWD + Qwen3-VL-4B (~2.6GB)
-        val totalReadGb = steps * settings.quantMode.totalDitGb + 3.5
-        val ioSeconds = totalReadGb / settings.ufsReadGBs.coerceAtLeast(0.5)
+        // 2. Estimated Time = OpenCL FP32 Compute + Layer-Streaming & Graph-Load Overhead
+        val openclFp32Tflops = (settings.activeEffectiveTflops * OPENCL_FP32_EFFICIENCY_RATIO).coerceAtLeast(0.05)
+        val computeSeconds = totalTflops / openclFp32Tflops
+        val ufsScale = (3.2 / settings.ufsReadGBs.coerceAtLeast(0.5)).coerceIn(0.6, 3.0)
+        val perStepStreamSec = (if (settings.quantMode == QuantMode.INT4) 46.0 else 102.0) * ufsScale
+        val ioSeconds = steps * perStepStreamSec + 12.0
         val totalSeconds = ceil(computeSeconds + ioSeconds).roundToLong()
 
-        // 3. Minimum Free App RAM (GB) under strict 1-layer streaming + FlashAttention + Chunked FFN
+        // 3. Hardware-Calibrated Peak Free App RAM (GB) across all sequential pipeline stages:
+        //    Stage A: Text Encoder (Qwen3-VL-4B ClipProj v3.1 CPU FP32) -> 2.85 GB measured VmHWM
+        val textRamGb = TEXT_ENCODER_PEAK_RAM_GB
+
+        //    Stage B: Optional Video VAE Encoder (I2VA / FL2VA) -> measured 1.25–1.67 GB (0.06–0.40 MP)
+        val vaeRamGb = when (mode) {
+            GenerationMode.T2VA -> 0.0
+            GenerationMode.I2VA, GenerationMode.FL2VA -> 1.35 + 0.85 * actualMp
+        }
+
+        //    Stage C: DiT 1-Layer Streaming + Q-Tiled OpenCL FlashAttention (Precision_High = FP32, 4 B/elem)
         val layerWeightGb = settings.quantMode.layerWeightGb
-        val bytesPerElem = 2.0 // FP16 activations on OpenCL
+        val bytesPerElem = 4.0 // OpenCL Precision_High FP32 activations
         val residualGb = (totalTokens * HIDDEN_SIZE * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
-        // Q, K, V + output buffer with tiled FlashAttention (no N^2 score matrix)
         val qkvAttnGb = (3.5 * totalTokens * INNER_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
-        // Chunked SwiGLU FFN intermediate activation
         val ffnChunkTokens = minOf(totalTokens, settings.ffnChunkSize.coerceAtLeast(512))
         val ffnChunkGb = (2.0 * ffnChunkTokens * FFN_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
-        // OpenCL driver + MNN RuntimeManager + buffer alignment overhead
-        val runtimeOverheadGb = 0.55
+        val openclDriverOverheadGb = if (settings.quantMode == QuantMode.INT4) 1.20 else 1.45
+        val ditPeakRamGb = layerWeightGb + residualGb + qkvAttnGb + ffnChunkGb + openclDriverOverheadGb
 
-        val ditPeakRamGb = layerWeightGb + residualGb + qkvAttnGb + ffnChunkGb + runtimeOverheadGb
-        // Text encoder stage (Qwen3-VL-4B INT4 ~2.6GB if loaded whole, or ~1.0GB streamed)
-        val minFreeRamGb = max(ditPeakRamGb, if (settings.quantMode == QuantMode.INT4) 1.65 else 2.20)
+        //    Stage D: SolH3DWDHead Pixel Refiner (measured 0.45 GB @ 0.06MP -> 2.23 GB @ 0.40MP)
+        val dwdWeightGb = if (settings.quantMode == QuantMode.INT4) 0.31 else 0.61
+        val dwdPeakRamGb = dwdWeightGb + 0.25 + 4.2 * actualMp
+
+        val minFreeRamGb = maxOf(textRamGb, vaeRamGb, ditPeakRamGb, dwdPeakRamGb) + RAM_SAFETY_MARGIN_GB
 
         val risk = when {
-            minFreeRamGb <= 2.35 -> RamRiskLevel.SAFE
-            minFreeRamGb <= 3.10 -> RamRiskLevel.TIGHT
+            minFreeRamGb <= 3.10 -> RamRiskLevel.SAFE
+            minFreeRamGb <= 4.20 -> RamRiskLevel.TIGHT
             else -> RamRiskLevel.HIGH_RISK
         }
 
@@ -134,7 +154,10 @@ object ComputeEstimator {
             ioSeconds = ioSeconds,
             estimatedTotalSeconds = totalSeconds,
             minFreeRamGb = minFreeRamGb,
-            ramRiskLevel = risk
+            ramRiskLevel = risk,
+            textEncoderPeakRamGb = textRamGb,
+            ditPeakRamGb = ditPeakRamGb,
+            dwdPeakRamGb = dwdPeakRamGb
         )
     }
 }

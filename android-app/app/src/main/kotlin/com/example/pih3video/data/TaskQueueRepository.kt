@@ -143,15 +143,17 @@ class TaskQueueRepository(private val context: Context) {
             return ModelDirStatus(false, 0, false, false, false, false)
         }
         val ditBlocksFound = (0 until 50).count { idx ->
-            val fq = File(dir, "dit_block_%02d_qkv_int4.mnn".format(idx))
+            val fq4 = File(dir, "dit_block_%02d_qkv_int4.mnn".format(idx))
+            val fq8 = File(dir, "dit_block_%02d_qkv_int8.mnn".format(idx))
             val f4 = File(dir, "dit_block_%02d_int4.mnn".format(idx))
             val f8 = File(dir, "dit_block_%02d_int8.mnn".format(idx))
-            fq.exists() || f4.exists() || f8.exists()
+            fq4.exists() || fq8.exists() || f4.exists() || f8.exists()
         }
         val hasDwd = File(dir, "dwd_refiner_int4.mnn").exists() ||
             File(dir, "dwd_refiner_int8.mnn").exists() ||
             File(dir, "dwd_refiner.mnn").exists()
-        val hasQwen = File(dir, "qwen3_vl_4b/llm.mnn").exists() ||
+        val hasQwen = File(dir, "qwen3_vl_4b_clipproj_v31_int4.mnn").exists() ||
+            File(dir, "qwen3_vl_4b/llm.mnn").exists() ||
             File(dir, "qwen3_vl_4b_int4.mnn").exists()
         val hasVaeEnc = File(dir, "video_vae_encoder_int4.mnn").exists() ||
             File(dir, "video_vae_encoder.mnn").exists()
@@ -291,12 +293,16 @@ class TaskQueueRepository(private val context: Context) {
         )
         val endMs = System.currentTimeMillis()
         if (muxOk) {
+            // Export MP4 to public Movies/PiH3Video/ Gallery folder and remove temporary PNG frames
+            val galleryUri = VideoMp4Muxer.exportMp4ToGallery(context, outMp4, outMp4.name)
+            runCatching { taskWorkDir.deleteRecursively() }
+            val savedNote = if (galleryUri != null) "生成完成（已存為 MP4 並匯出至相簿 Movies/PiH3Video）" else "生成完成（已存為 MP4）"
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.COMPLETED,
                     stage = "done",
                     progressPercent = 100,
-                    progressMessage = "生成完成",
+                    progressMessage = savedNote,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
                     outputMp4Path = outMp4.absolutePath

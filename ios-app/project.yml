@@ -1,0 +1,37 @@
+name: PiH3Video
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    ENABLE_BITCODE: NO
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  PiH3Video:
+    type: application
+    platform: iOS
+    sources:
+      - path: PiH3Video
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.pih3video.ios
+        INFOPLIST_FILE: PiH3Video/Info.plist
+        CODE_SIGN_ENTITLEMENTS: PiH3Video/PiH3Video.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: PiH3Video/Bridge/PiH3Video-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/PiH3Video/Bridge"
+          - "$(PROJECT_DIR)/../mnn-src/include"
+          - "$(PROJECT_DIR)/../mnn-src/transformers/diffusion/engine/include"
+          - "$(PROJECT_DIR)/../../MNN/include"
+          - "$(PROJECT_DIR)/../../MNN/transformers/diffusion/engine/include"
+        OTHER_LDFLAGS:
+          - "-Wl,-force_load,$(PROJECT_DIR)/Libs/libMNN.a"
+          - "-lc++"
+          - "-framework Metal"
+          - "-framework MetalPerformanceShaders"
+          - "-framework AVFoundation"
+          - "-framework AVKit"
+          - "-framework Photos"

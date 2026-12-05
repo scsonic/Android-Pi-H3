@@ -18,7 +18,7 @@ benchmark_videos/*.mp4
 release_benchmarks/
 demos/
 
-# Android / Gradle build outputs
+# Android / iOS build outputs
 android-app/.gradle/
 android-app/.idea/
 android-app/local.properties
@@ -26,6 +26,9 @@ android-app/build/
 android-app/app/build/
 android-app/app/.cxx/
 android-app/app/src/main/jniLibs/
+ios-app/build*/
+ios-app/Libs/
+ios-app/*.xcodeproj/
 
 # Python / OS
 __pycache__/

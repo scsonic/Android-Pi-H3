@@ -89,8 +89,9 @@ We are actively optimizing on-device video+audio generation across mobile GPUs a
 
 ---
 
-## Credits
+## License & Credits
 
+- **Model Weights License**: The converted MiniMax-H3 / pi-H3 MNN weights hosted on Hugging Face are Model Derivatives governed by the official [**MiniMax H3 Community License Agreement**](LICENSE_MINIMAX_H3) (`minimax-h3-community-license-agreement`).
 - **MiniMax-H3** (`MiniMaxAI/MiniMax-H3`, `unsloth/MiniMax-H3-GGUF`)
 - **pi-H3 1.5** (`Lakonik/pi-H3`, `LakonLab`)
 - **ClipProj-MiniMax-H3 v3.1** (`NicoLab28/ClipProj-MiniMax-H3`)

@@ -1,5 +1,10 @@
 ---
 license: other
+license_name: minimax-h3-community-license-agreement
+license_link: LICENSE
+base_model:
+  - MiniMaxAI/MiniMax-H3
+  - Lakonik/pi-H3
 tags:
   - video-generation
   - text-to-video
@@ -102,8 +107,9 @@ We are looking for community support and additional Android / iOS devices (**Sna
 
 ---
 
-## Credits & Upstream Licenses
+## License & Credits
 
+- **License**: These converted model weights are Model Derivatives of **MiniMax-H3** and are distributed under the official [**MiniMax H3 Community License Agreement**](LICENSE) (`minimax-h3-community-license-agreement`). Please review [LICENSE](LICENSE) before downloading or using the weights.
 - Base model: **MiniMax-H3** (`MiniMaxAI/MiniMax-H3`, `unsloth/MiniMax-H3-GGUF`)
 - 2-step distillation & DWD refiner: **pi-H3 1.5** (`Lakonik/pi-H3`, `LakonLab`)
 - 4B Text Encoder projection: **ClipProj-MiniMax-H3 v3.1** (`NicoLab28/ClipProj-MiniMax-H3`)

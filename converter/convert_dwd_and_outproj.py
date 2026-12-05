@@ -29,24 +29,39 @@ SOL_T_SHIFT = 2
 SOL_TIME_NORM = 5.0
 
 
-def build_sol_rope(H: torch.Tensor, W: torch.Tensor, s: int, st: int, inv_freq: torch.Tensor):
-    """Exact Sol-H3 3D rotary pos embed for T=1 latent frame, spatial grid (H, W).
-    Returns cos, sin of shape [1, 1, H*W, 24] ready to broadcast over [B, 32, L, 24].
+def build_sol_rope_and_mask(H: torch.Tensor, W: torch.Tensor, s: int, st: int, inv_freq: torch.Tensor):
+    """Exact Sol-H3 3D rotary pos embed + 16x16 shifted-window attention mask for T=1, spatial (H, W).
+    Returns:
+      cos, sin: [1, 1, H*W, 24]
+      attn_mask: [1, 1, H*W+5, H*W+5] float32 (0.0 allowed, -1e4 masked)
     """
     lt = torch.tensor([(0 + st) % SOL_BLOCK], dtype=torch.float32)
-    ly = torch.remainder(torch.arange(H, dtype=torch.float32) + float(s), float(SOL_WINDOW))
-    lx = torch.remainder(torch.arange(W, dtype=torch.float32) + float(s), float(SOL_WINDOW))
+    ys = torch.arange(H, dtype=torch.float32) + float(s)
+    xs = torch.arange(W, dtype=torch.float32) + float(s)
+    ly = torch.remainder(ys, float(SOL_WINDOW))
+    lx = torch.remainder(xs, float(SOL_WINDOW))
     t = (lt + 0.5) / SOL_TIME_NORM * 2.0 - 1.0      # [1]
     hy = (ly + 0.5) / float(SOL_WINDOW) * 2.0 - 1.0  # [H]
     wx = (lx + 0.5) / float(SOL_WINDOW) * 2.0 - 1.0  # [W]
-    # Broadcast to [H, W, 3] without torch.meshgrid (cleaner ONNX graph)
     t_grid = t.view(1, 1, 1).expand(1, H, W)
     y_grid = hy.view(1, H, 1).expand(1, H, W)
     x_grid = wx.view(1, 1, W).expand(1, H, W)
     grid = torch.stack([t_grid, y_grid, x_grid], dim=-1).reshape(1, -1, 3)  # [1, H*W, 3]
     angles = (2.0 * math.pi) * grid.unsqueeze(-1) * inv_freq.view(1, 1, 1, -1)  # [1, H*W, 3, 8]
     angles = angles.reshape(1, 1, -1, SOL_ROPE_DIM // 2)  # [1, 1, H*W, 24]
-    return torch.cos(angles), torch.sin(angles)
+
+    # Exact 16x16 shifted-window ID per spatial token: win_id = floor((y+s)/16) * 256 + floor((x+s)/16)
+    wy = torch.floor(ys / float(SOL_WINDOW)).view(H, 1).expand(H, W)
+    wx_id = torch.floor(xs / float(SOL_WINDOW)).view(1, W).expand(H, W)
+    win_id = (wy * 256.0 + wx_id).reshape(-1)  # [H*W]
+    same_win = (win_id.unsqueeze(1) == win_id.unsqueeze(0))  # [N, N]
+    # Global tokens (last 5) attend to all tokens and are attended to by all tokens
+    N = H * W
+    allow = torch.ones((N + 5, N + 5), dtype=torch.bool)
+    allow[:N, :N] = same_win
+    attn_mask = torch.where(allow, torch.zeros((N + 5, N + 5), dtype=torch.float32),
+                            torch.full((N + 5, N + 5), -1e4, dtype=torch.float32))
+    return torch.cos(angles), torch.sin(angles), attn_mask.unsqueeze(0).unsqueeze(0)
 
 
 def apply_sol_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -140,7 +155,7 @@ class SolH3BlockAligned(nn.Module):
         y = x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)
         return y if w is None else y * w
 
-    def forward(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, attn_mask: torch.Tensor) -> torch.Tensor:
         # x: [1, L, 2048] (includes 5 global tokens appended at the end)
         B, L, D = x.shape
         h = self.rms_norm(x, self.norm1)
@@ -151,7 +166,10 @@ class SolH3BlockAligned(nn.Module):
         v = qkv[:, :, :, 2, :].transpose(1, 2)
         q = apply_sol_rope(q, cos, sin)
         k = apply_sol_rope(k, cos, sin)
-        attn = F.scaled_dot_product_attention(q, k, v)
+        scale = 1.0 / math.sqrt(float(SOL_HEAD_DIM))
+        scores = torch.matmul(q, k.transpose(-2, -1)) * scale + attn_mask
+        probs = F.softmax(scores, dim=-1)
+        attn = torch.matmul(probs, v)
         attn = attn.transpose(1, 2).contiguous().view(B, L, D)
         x = x + self.to_out(attn) * self.scale1
 
@@ -187,18 +205,18 @@ class SolH3DwdRefinerAligned(nn.Module):
         x = self.feature_expand(h)  # [1, 1, Ht, Wt, 8192]
         x = x.view(B, T, Ht, Wt, 2, 2, SOL_DIM).permute(0, 1, 2, 4, 3, 5, 6).reshape(B, Ht * 2 * Wt * 2, SOL_DIM)
 
-        # 2b. Precompute Sol 3D RoPE for even (s=0, st=0) and odd (s=8, st=2) layers
-        cos_even, sin_even = build_sol_rope(Ht * 2, Wt * 2, 0, 0, self.inv_freq)
-        cos_odd, sin_odd = build_sol_rope(Ht * 2, Wt * 2, SOL_WINDOW // 2, SOL_T_SHIFT, self.inv_freq)
+        # 2b. Precompute Sol 3D RoPE + 16x16 shifted-window masks for even (s=0, st=0) and odd (s=8, st=2) layers
+        cos_even, sin_even, mask_even = build_sol_rope_and_mask(Ht * 2, Wt * 2, 0, 0, self.inv_freq)
+        cos_odd, sin_odd, mask_odd = build_sol_rope_and_mask(Ht * 2, Wt * 2, SOL_WINDOW // 2, SOL_T_SHIFT, self.inv_freq)
 
         # 3. Append 5 global tokens (4 pretrained register_tokens + 1 zero class token)
         g = torch.cat([self.register_tokens, torch.zeros(1, 1, SOL_DIM, dtype=x.dtype, device=x.device)], dim=1)
         xg = torch.cat([x, g], dim=1)
         for idx, blk in enumerate(self.blocks):
             if idx % 2 == 0:
-                xg = blk(xg, cos_even, sin_even)
+                xg = blk(xg, cos_even, sin_even, mask_even)
             else:
-                xg = blk(xg, cos_odd, sin_odd)
+                xg = blk(xg, cos_odd, sin_odd, mask_odd)
         x = xg[:, :-5, :]
         x = self.norm_out(x)
 

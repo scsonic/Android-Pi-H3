@@ -69,8 +69,8 @@ object ComputeEstimator {
     private const val TEXT_ENCODER_PEAK_RAM_GB = 2.85
     // Safety headroom for Android binder / graphics allocator spikes
     private const val RAM_SAFETY_MARGIN_GB = 0.15
-    // MNN OpenCL Precision_High (W4A32 / W8A32 FP32 compute + on-the-fly dequant) ratio vs FP16 peak
-    private const val OPENCL_FP32_EFFICIENCY_RATIO = 0.215
+    // MNN OpenCL Precision_High (W4A32 / W8A32 FP32 compute + thermal sustained factor) ratio vs FP16 peak
+    private const val OPENCL_FP32_EFFICIENCY_RATIO = 0.175
 
     fun estimate(
         mode: GenerationMode,
@@ -121,18 +121,20 @@ object ComputeEstimator {
         }
 
         //    Stage C: DiT 1-Layer Streaming + Q-Tiled OpenCL FlashAttention (Precision_High = FP32, 4 B/elem)
+        //    Calibrated against Snapdragon 8 Gen 2 up to 0.52MP x 5s (4.39 GB) and 0.98MP x 5s (7.91 GB):
+        //    CPU Q/K/V/AttnOut (4x) + OpenCL GPU K/V mirror & allocator headroom (2.5x) = 6.5x * N * 7168 * 4B
         val layerWeightGb = settings.quantMode.layerWeightGb
         val bytesPerElem = 4.0 // OpenCL Precision_High FP32 activations
         val residualGb = (totalTokens * HIDDEN_SIZE * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
-        val qkvAttnGb = (3.5 * totalTokens * INNER_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
+        val qkvAttnGb = (6.5 * totalTokens * INNER_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
         val ffnChunkTokens = minOf(totalTokens, settings.ffnChunkSize.coerceAtLeast(512))
         val ffnChunkGb = (2.0 * ffnChunkTokens * FFN_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
         val openclDriverOverheadGb = if (settings.quantMode == QuantMode.INT4) 1.20 else 1.45
         val ditPeakRamGb = layerWeightGb + residualGb + qkvAttnGb + ffnChunkGb + openclDriverOverheadGb
 
-        //    Stage D: SolH3DWDHead Pixel Refiner (measured 0.45 GB @ 0.06MP -> 2.23 GB @ 0.40MP)
-        val dwdWeightGb = if (settings.quantMode == QuantMode.INT4) 0.31 else 0.61
-        val dwdPeakRamGb = dwdWeightGb + 0.25 + 4.2 * actualMp
+        //    Stage D: SolH3DWDHead Pixel Refiner (measured 1.22 GB @ 0.25MP -> 3.05 GB @ 0.52MP INT8)
+        val dwdWeightGb = 0.61 // Hybrid default uses INT8 DWD refiner for sharpest pixel reconstruction
+        val dwdPeakRamGb = dwdWeightGb + 0.25 + 4.5 * actualMp
 
         val minFreeRamGb = maxOf(textRamGb, vaeRamGb, ditPeakRamGb, dwdPeakRamGb) + RAM_SAFETY_MARGIN_GB
 

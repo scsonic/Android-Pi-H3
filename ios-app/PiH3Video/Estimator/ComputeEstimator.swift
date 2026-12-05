@@ -99,14 +99,15 @@ enum ComputeEstimator {
         let bytesPerElem = 4.0 // Metal FP32 high-precision activations
         let gbDiv = 1024.0 * 1024.0 * 1024.0
         let residualGb = (Double(totalTokens) * hiddenSize * bytesPerElem) / gbDiv
-        let qkvAttnGb = (3.5 * Double(totalTokens) * innerDim * bytesPerElem) / gbDiv
+        // Calibrated against 0.52MP (4.39 GB) & 0.98MP (7.91 GB): CPU Q/K/V/AttnOut + GPU K/V mirror
+        let qkvAttnGb = (6.0 * Double(totalTokens) * innerDim * bytesPerElem) / gbDiv
         let ffnChunk = Double(min(totalTokens, max(512, settings.ffnChunkSize)))
         let ffnChunkGb = (2.0 * ffnChunk * ffnDim * bytesPerElem) / gbDiv
         let metalOverheadGb = settings.quantMode == .int4 ? 0.95 : 1.20
         let ditRamGb = settings.quantMode.layerWeightGb + residualGb + qkvAttnGb + ffnChunkGb + metalOverheadGb
 
         let dwdWeightGb = settings.quantMode == .int4 ? 0.31 : 0.61
-        let dwdRamGb = dwdWeightGb + 0.25 + 3.8 * actualMp
+        let dwdRamGb = dwdWeightGb + 0.25 + 4.3 * actualMp
 
         let minFreeRamGb = max(textRamGb, vaeRamGb, ditRamGb, dwdRamGb) + 0.15
         let risk: RamRiskLevel

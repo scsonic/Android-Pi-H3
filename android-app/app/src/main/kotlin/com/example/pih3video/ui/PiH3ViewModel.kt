@@ -3,7 +3,10 @@ package com.example.pih3video.ui
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import com.example.pih3video.data.HfModelPack
 import com.example.pih3video.data.ModelDirStatus
+import com.example.pih3video.data.ModelDownloadManager
+import com.example.pih3video.data.ModelDownloadState
 import com.example.pih3video.data.TaskQueueRepository
 import com.example.pih3video.estimator.ComputeEstimate
 import com.example.pih3video.estimator.ComputeEstimator
@@ -40,10 +43,12 @@ data class GenerateFormState(
 
 class PiH3ViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = TaskQueueRepository(application.applicationContext)
+    private val downloader = ModelDownloadManager()
 
     val tasks: StateFlow<List<VideoTask>> = repository.tasks
     val settings: StateFlow<AppSettings> = repository.settings
     val promptHistory: StateFlow<List<PromptHistoryEntry>> = repository.promptHistory
+    val downloadState: StateFlow<ModelDownloadState> = downloader.state
 
     private val _form = MutableStateFlow(GenerateFormState())
     val form: StateFlow<GenerateFormState> = _form.asStateFlow()
@@ -138,4 +143,9 @@ class PiH3ViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTask(taskId: String) = repository.deleteTask(taskId)
     fun updateSettings(newSettings: AppSettings) = repository.updateSettings(newSettings)
     fun checkModelDir(path: String): ModelDirStatus = repository.checkModelDirectoryStatus(path)
+    fun startModelDownload(pack: HfModelPack) {
+        val dir = settings.value.modelDir
+        downloader.startDownload(pack, dir) { }
+    }
+    fun cancelModelDownload() = downloader.cancelDownload()
 }

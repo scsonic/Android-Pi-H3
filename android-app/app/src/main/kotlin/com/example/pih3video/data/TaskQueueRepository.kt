@@ -158,8 +158,9 @@ class TaskQueueRepository(private val context: Context) {
             val f8 = File(dir, "dit_block_%02d_int8.mnn".format(idx))
             fq4.exists() || fq8.exists() || f4.exists() || f8.exists()
         }
-        val hasDwd = File(dir, "dwd_refiner_int4.mnn").exists() ||
+        val hasDwd = File(dir, "dwd_in_int8.mnn").exists() ||
             File(dir, "dwd_refiner_int8.mnn").exists() ||
+            File(dir, "dwd_refiner_int4.mnn").exists() ||
             File(dir, "dwd_refiner.mnn").exists()
         val hasQwen = File(dir, "qwen3_vl_4b_clipproj_v31_int4.mnn").exists() ||
             File(dir, "qwen3_vl_4b/llm.mnn").exists() ||

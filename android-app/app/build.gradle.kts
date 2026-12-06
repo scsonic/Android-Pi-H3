@@ -13,8 +13,8 @@ android {
     applicationId = "com.example.pih3video"
     minSdk = 29
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "0.2.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a")
@@ -34,10 +34,29 @@ android {
     }
   }
 
+  signingConfigs {
+    create("releaseSign") {
+      val ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
+      if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+        storeFile = file(ksPath)
+        storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: ""
+        keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
+        keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      val ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
+      signingConfig = if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+        signingConfigs.getByName("releaseSign")
+      } else {
+        // Fallback to debug keystore so CI release APKs are directly installable on Android devices
+        signingConfigs.getByName("debug")
+      }
     }
   }
   compileOptions {

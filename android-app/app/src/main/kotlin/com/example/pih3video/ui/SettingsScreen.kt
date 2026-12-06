@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -36,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pih3video.data.HfModelPack
 import com.example.pih3video.model.BackendMode
 import com.example.pih3video.model.MobileGpuPresets
 import com.example.pih3video.model.QuantMode
@@ -48,10 +53,13 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     val currentPreset = MobileGpuPresets.findById(settings.selectedGpuPresetId)
     var gpuDropdownExpanded by remember { mutableStateOf(false) }
     var customTflopsText by remember(settings.customTflops) { mutableStateOf(settings.customTflops.toString()) }
-    val modelStatus = remember(settings.modelDir) { viewModel.checkModelDir(settings.modelDir) }
+    val modelStatus = remember(settings.modelDir, downloadState.completedFiles, downloadState.isDownloading) {
+        viewModel.checkModelDir(settings.modelDir)
+    }
 
     Column(
         modifier = modifier
@@ -247,6 +255,72 @@ fun SettingsScreen(
                         "Audio VAE: ${if (modelStatus.hasAudioVaeDecoder) "已就緒" else "缺少"}",
                     style = MaterialTheme.typography.bodySmall
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text(
+                    text = "從 Hugging Face 一鍵下載模型（支援斷點續傳）",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "來源：huggingface.co/evankuo/MiniMax-H3-pi-H3-1.5-2Step-DWD-MNN",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (downloadState.isDownloading) {
+                    val overallProgress = if (downloadState.totalFiles > 0) {
+                        (downloadState.completedFiles.toFloat() + downloadState.currentFilePercent / 100f) /
+                            downloadState.totalFiles.toFloat()
+                    } else 0f
+                    LinearProgressIndicator(
+                        progress = { overallProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = downloadState.statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.cancelModelDownload() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("暫停 / 取消下載（下次自動續傳）")
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.startModelDownload(HfModelPack.HYBRID_INT4) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("下載 Hybrid (~14 GB)", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.startModelDownload(HfModelPack.FULL_INT8) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("下載 INT8 (~24 GB)", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (downloadState.statusMessage.isNotEmpty()) {
+                        Text(
+                            text = downloadState.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (downloadState.errorMessage != null) Color(0xFFC62828) else statusOkColor
+                        )
+                    }
+                    downloadState.errorMessage?.let { err ->
+                        Text(
+                            text = "錯誤：$err",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFC62828)
+                        )
+                    }
+                }
             }
         }
 

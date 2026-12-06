@@ -36,6 +36,30 @@ VIRAL_DEMO_QUEUE = [
         ),
     },
     {
+        "name": "demo_03a_i2v_miku_cosplay_640x832_5s",
+        "mode": "i2va",
+        "quant": "hybrid_int4dit_int8aux_p0aligned_5latdwd",
+        "image": "/data/local/tmp/i2v_inputs/ai_miku_demo.jpg",
+        "width": 640,
+        "height": 832,
+        "frames": 124,
+        "steps": 2,
+        "seed": 39,
+        "prompt": (
+            "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n"
+            "integrated_multimodal_description: [Shot 1] Live-action, natural shallow-depth-of-field full-body portrait "
+            "in a bright sunlit loft studio, the young woman cosplaying with long turquoise twin-tails, headset, white "
+            "sleeveless collared top, turquoise tie, pleated black skirt with blue lace trim, detached black sleeves, "
+            "and glossy black thigh-high boots shown in <Picture 1> preserves her exact face, outfit, lighting, and "
+            "studio background. The camera pushes in with small amplitude at slow speed as she lowers her raised foot "
+            "lightly onto the concrete floor, beams with a warm cheerful smile, tilts her head playfully, and lifts her "
+            "right hand to wave toward the camera while her long turquoise twin-tails sway gently in the bright studio light.\n\n"
+            "overall_soundscape: Quiet bright studio room ambience fills the space as her heeled boot taps lightly on "
+            "the concrete floor and fabric rustles softly with her movement.\n\n"
+            "non_diegetic_music: Upbeat sparkling synth-pop keys and light acoustic percussion at a lively moderate tempo."
+        ),
+    },
+    {
         "name": "demo_03b_i2v_waterfall_mist_960x544_5s",
         "mode": "i2va",
         "quant": "hybrid_int4dit_int8aux_p0aligned_5latdwd",

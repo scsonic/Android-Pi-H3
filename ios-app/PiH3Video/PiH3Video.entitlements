@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- Paid Apple Developer Program accounts can uncomment this to request ~3.5-4.0 GB on 6 GB iPhones:
     <key>com.apple.developer.kernel.increased-memory-limit</key>
     <true/>
+    -->
 </dict>
 </plist>

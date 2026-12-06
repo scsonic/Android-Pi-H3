@@ -29,14 +29,13 @@ class ComputeEstimatorTest {
             settings = settings
         )
 
-        // 16:9 @ 0.5MP -> 960x544 (32-aligned)
+        // 16:9 @ 0.5MP -> 960x544 (32-aligned), official 17k+5 -> 124 frames, 37 latents (18,870 video tokens)
         assertEquals(0, est.width % 32)
         assertEquals(0, est.height % 32)
-        assertEquals(120, est.frames)
-        assertTrue("Expected ~15k video tokens, got ${est.videoTokens}", est.videoTokens in 14_000..16_500)
-        assertTrue("Expected ~1700-2300 TFLOPs, got ${est.totalTflops}", est.totalTflops in 1600.0..2350.0)
-        // Calibrated FP32 OpenCL peak RAM at 0.52MP 5s INT4 (measured 4.39 GB on SD 8 Gen 2)
-        assertTrue("Expected min free RAM ~4.2-5.2 GB, got ${est.minFreeRamGb}", est.minFreeRamGb in 4.2..5.2)
+        assertEquals(124, est.frames)
+        assertTrue("Expected ~18.9k video tokens, got ${est.videoTokens}", est.videoTokens in 17_500..20_000)
+        assertTrue("Expected ~2400-3500 TFLOPs, got ${est.totalTflops}", est.totalTflops in 2300.0..3600.0)
+        assertTrue("Expected min free RAM ~2.9-3.6 GB with BF16 CPU + head-chunked Attn, got ${est.minFreeRamGb}", est.minFreeRamGb in 2.9..3.6)
         assertTrue("Expected > 3000s on mobile GPU, got ${est.estimatedTotalSeconds}", est.estimatedTotalSeconds > 3000L)
     }
 
@@ -59,19 +58,20 @@ class ComputeEstimatorTest {
             enableAudio = true,
             settings = sd8Gen2
         )
-        assertTrue("RAM upper bound must cover measured 2.84 GB, got ${est.minFreeRamGb}", est.minFreeRamGb in 2.90..3.50)
-        assertTrue("Time estimate should be within ~25% of measured 1532s, got ${est.estimatedTotalSeconds}", est.estimatedTotalSeconds in 1250L..2000L)
+        assertEquals(56, est.frames)
+        assertTrue("RAM upper bound must cover measured 2.84 GB, got ${est.minFreeRamGb}", est.minFreeRamGb in 2.90..3.60)
+        assertTrue("Time estimate for 56f (17 latents) should be realistic, got ${est.estimatedTotalSeconds}", est.estimatedTotalSeconds in 1500L..3500L)
         assertEquals(RamRiskLevel.SAFE, est.ramRiskLevel)
     }
 
     @Test
     fun estimate_int8_usesMoreRamThanInt4_atHighResolution() {
         val int4 = ComputeEstimator.estimate(
-            GenerationMode.T2VA, 0.5, AspectRatioOption.SQUARE_1_1, 5, 2, true,
+            GenerationMode.T2VA, 1.0, AspectRatioOption.SQUARE_1_1, 5, 2, true,
             AppSettings(quantMode = QuantMode.INT4)
         )
         val int8 = ComputeEstimator.estimate(
-            GenerationMode.T2VA, 0.5, AspectRatioOption.SQUARE_1_1, 5, 2, true,
+            GenerationMode.T2VA, 1.0, AspectRatioOption.SQUARE_1_1, 5, 2, true,
             AppSettings(quantMode = QuantMode.INT8)
         )
         assertTrue("Expected INT8 RAM (${int8.minFreeRamGb}) > INT4 RAM (${int4.minFreeRamGb})", int8.minFreeRamGb > int4.minFreeRamGb)

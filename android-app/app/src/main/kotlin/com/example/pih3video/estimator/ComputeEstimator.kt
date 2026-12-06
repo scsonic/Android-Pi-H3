@@ -6,6 +6,7 @@ import com.example.pih3video.model.GenerationMode
 import com.example.pih3video.model.QuantMode
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 enum class RamRiskLevel(val label: String) {
@@ -83,12 +84,17 @@ object ComputeEstimator {
     ): ComputeEstimate {
         val (w, h) = aspectRatio.resolveDimensions(megapixel)
         val actualMp = (w.toDouble() * h.toDouble()) / 1_000_000.0
-        val frames = max(4, (durationSec * FPS / 4) * 4)
-        val tLat = max(1, frames / TEMPORAL_DOWNSAMPLE)
+        // Official MiniMax-H3 frame & latent alignment: F = 17*k + 5, T_lat = ((F - 5) / 17) * 5 + 2 (P0 #1)
+        val rawFrames = max(5, durationSec * FPS)
+        val rem = (rawFrames - 5) % 17
+        val frames = if (rem == 0) rawFrames else (rawFrames + (17 - rem))
+        val tLat = if (frames <= 5) 2 else (((frames - 5) / 17) * 5 + 2)
         val hTok = w / SPATIAL_DOWNSAMPLE
         val wTok = h / SPATIAL_DOWNSAMPLE
         val videoTokens = tLat * hTok * wTok
-        val audioTokens = if (enableAudio) durationSec * AUDIO_TOKENS_PER_SEC else 0
+        // Official stereo audio token count: 2 * round(F / 24 * 40) (P0 #3)
+        val audioTimeSteps = ((frames.toDouble() / FPS) * AUDIO_TOKENS_PER_SEC).roundToInt().coerceAtLeast(1)
+        val audioTokens = if (enableAudio) (2 * audioTimeSteps) else 0
         val totalTokens = videoTokens + audioTokens + DEFAULT_TEXT_TOKENS
 
         // 1. FLOPs calculation (in TFLOPs = 1e12 FLOPs)
@@ -120,21 +126,22 @@ object ComputeEstimator {
             GenerationMode.I2VA, GenerationMode.FL2VA -> 1.35 + 0.85 * actualMp
         }
 
-        //    Stage C: DiT 1-Layer Streaming + Q-Tiled OpenCL FlashAttention (Precision_High = FP32, 4 B/elem)
-        //    Calibrated against Snapdragon 8 Gen 2 up to 0.52MP x 5s (4.39 GB) and 0.98MP x 5s (7.91 GB):
-        //    CPU Q/K/V/AttnOut (4x) + OpenCL GPU K/V mirror & allocator headroom (2.5x) = 6.5x * N * 7168 * 4B
+        //    Stage C: DiT 1-Layer Streaming + BF16 CPU Buffers + Head-Chunked OpenCL FP32 FlashAttention
+        //    Calibrated against Snapdragon 8 Gen 2 (measured: 960x544 124f = 2.70 GB, 1280x768 120f = 3.16 GB):
+        //    CPU hidden/Q/K/V/AttnOut stored in BF16 (2 B/elem), GPU K/V head-chunked (H=8/14 -> <240 MB)
         val layerWeightGb = settings.quantMode.layerWeightGb
-        val bytesPerElem = 4.0 // OpenCL Precision_High FP32 activations
-        val residualGb = (totalTokens * HIDDEN_SIZE * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
-        val qkvAttnGb = (6.5 * totalTokens * INNER_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
+        val bf16Bytes = 2.0
+        val fp32Bytes = 4.0
+        val residualGb = (totalTokens * HIDDEN_SIZE * bf16Bytes) / (1024.0 * 1024.0 * 1024.0)
+        val qkvAttnGb = (4.5 * totalTokens * INNER_DIM * bf16Bytes) / (1024.0 * 1024.0 * 1024.0)
         val ffnChunkTokens = minOf(totalTokens, settings.ffnChunkSize.coerceAtLeast(512))
-        val ffnChunkGb = (2.0 * ffnChunkTokens * FFN_DIM * bytesPerElem) / (1024.0 * 1024.0 * 1024.0)
-        val openclDriverOverheadGb = if (settings.quantMode == QuantMode.INT4) 1.20 else 1.45
+        val ffnChunkGb = (2.0 * ffnChunkTokens * FFN_DIM * fp32Bytes) / (1024.0 * 1024.0 * 1024.0)
+        val openclDriverOverheadGb = if (settings.quantMode == QuantMode.INT4) 0.95 else 1.25
         val ditPeakRamGb = layerWeightGb + residualGb + qkvAttnGb + ffnChunkGb + openclDriverOverheadGb
 
-        //    Stage D: SolH3DWDHead Pixel Refiner (measured 1.22 GB @ 0.25MP -> 3.05 GB @ 0.52MP INT8)
-        val dwdWeightGb = 0.61 // Hybrid default uses INT8 DWD refiner for sharpest pixel reconstruction
-        val dwdPeakRamGb = dwdWeightGb + 0.25 + 4.5 * actualMp
+        //    Stage D: 5-Latent Windowed SolH3DWDHead (measured 1.675 GB @ 0.52MP INT8, <60 MB single GPU buffer)
+        val dwdWeightGb = 0.61
+        val dwdPeakRamGb = dwdWeightGb + 0.40 + 1.3 * actualMp
 
         val minFreeRamGb = maxOf(textRamGb, vaeRamGb, ditPeakRamGb, dwdPeakRamGb) + RAM_SAFETY_MARGIN_GB
 

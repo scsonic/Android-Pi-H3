@@ -39,6 +39,7 @@ object PiH3NativeBridge {
         backendType: Int,
         modeOrdinal: Int,
         prompt: String,
+        textBinCachePath: String,
         firstFramePath: String,
         lastFramePath: String,
         outputDir: String,

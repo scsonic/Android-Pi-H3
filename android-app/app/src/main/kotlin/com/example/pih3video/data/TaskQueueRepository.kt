@@ -1,11 +1,14 @@
 package com.example.pih3video.data
 
 import android.content.Context
+import android.os.PowerManager
+import android.os.Process
 import com.example.pih3video.estimator.ComputeEstimator
 import com.example.pih3video.media.VideoMp4Muxer
 import com.example.pih3video.model.AppSettings
 import com.example.pih3video.model.AspectRatioOption
 import com.example.pih3video.model.GenerationMode
+import com.example.pih3video.model.PromptHistoryEntry
 import com.example.pih3video.model.TaskStatus
 import com.example.pih3video.model.VideoTask
 import com.example.pih3video.nativebridge.PiH3NativeBridge
@@ -23,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 class TaskQueueRepository(private val context: Context) {
@@ -33,13 +37,18 @@ class TaskQueueRepository(private val context: Context) {
 
     private val tasksFile = File(context.filesDir, "pih3_tasks.json")
     private val settingsFile = File(context.filesDir, "pih3_settings.json")
+    private val historyFile = File(context.filesDir, "pih3_prompt_history.json")
     private val outputsRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "outputs").apply { mkdirs() }
+    private val promptCacheDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "prompt_cache").apply { mkdirs() }
 
     private val _tasks = MutableStateFlow<List<VideoTask>>(loadTasks())
     val tasks: StateFlow<List<VideoTask>> = _tasks.asStateFlow()
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _promptHistory = MutableStateFlow<List<PromptHistoryEntry>>(loadPromptHistory())
+    val promptHistory: StateFlow<List<PromptHistoryEntry>> = _promptHistory.asStateFlow()
 
     init {
         // Recover any tasks that were RUNNING when app was killed
@@ -220,59 +229,81 @@ class TaskQueueRepository(private val context: Context) {
 
         val taskWorkDir = File(outputsRoot, "task_${task.id}").apply { mkdirs() }
         val outMp4 = File(outputsRoot, "pih3_${task.mode.name.lowercase()}_${task.id}.mp4")
+        val promptHash = computePromptHash(task.prompt)
+        val cacheBinFile = File(promptCacheDir, "prompt_${promptHash}.bin")
+        val cacheHit = cacheBinFile.exists() && cacheBinFile.length() > 8L
+        if (cacheHit) {
+            updateTask(task.id) {
+                it.copy(progressMessage = "⚡ 命中 Prompt 快取 (.bin)，略過 Text Encoder...")
+            }
+        }
 
-        val ok = PiH3NativeBridge.nativeRunPiH3(
-            modelDir = cfg.modelDir,
-            backendType = cfg.backendMode.mnnForwardType,
-            modeOrdinal = task.mode.ordinal,
-            prompt = task.prompt,
-            firstFramePath = task.firstFramePath ?: "",
-            lastFramePath = task.lastFramePath ?: "",
-            outputDir = taskWorkDir.absolutePath,
-            width = task.width,
-            height = task.height,
-            frames = task.frames,
-            steps = task.steps,
-            seed = task.seed,
-            enableAudio = task.enableAudio,
-            ffnChunkSize = cfg.ffnChunkSize,
-            listener = object : PiH3NativeProgressListener {
-                override fun onProgress(
-                    stage: String,
-                    currentStep: Int,
-                    totalSteps: Int,
-                    currentLayer: Int,
-                    totalLayers: Int,
-                    overallPercent: Int,
-                    message: String
-                ) {
-                    updateTask(task.id) {
-                        it.copy(
-                            stage = stage,
-                            progressPercent = overallPercent.coerceIn(0, 97),
-                            progressMessage = message
-                        )
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PiH3Video::InferenceWakeLock")
+        val prevPriority = Process.getThreadPriority(Process.myTid())
+        val ok = try {
+            runCatching { wakeLock?.acquire(4L * 60L * 60L * 1000L) }
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
+            PiH3NativeBridge.nativeRunPiH3(
+                modelDir = cfg.modelDir,
+                backendType = cfg.backendMode.mnnForwardType,
+                modeOrdinal = task.mode.ordinal,
+                prompt = task.prompt,
+                textBinCachePath = cacheBinFile.absolutePath,
+                firstFramePath = task.firstFramePath ?: "",
+                lastFramePath = task.lastFramePath ?: "",
+                outputDir = taskWorkDir.absolutePath,
+                width = task.width,
+                height = task.height,
+                frames = task.frames,
+                steps = task.steps,
+                seed = task.seed,
+                enableAudio = task.enableAudio,
+                ffnChunkSize = cfg.ffnChunkSize,
+                listener = object : PiH3NativeProgressListener {
+                    override fun onProgress(
+                        stage: String,
+                        currentStep: Int,
+                        totalSteps: Int,
+                        currentLayer: Int,
+                        totalLayers: Int,
+                        overallPercent: Int,
+                        message: String
+                    ) {
+                        updateTask(task.id) {
+                            it.copy(
+                                stage = stage,
+                                progressPercent = overallPercent.coerceIn(0, 97),
+                                progressMessage = message
+                            )
+                        }
                     }
                 }
-            }
-        )
+            )
+        } finally {
+            runCatching { Process.setThreadPriority(prevPriority) }
+            runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+        }
 
         val currentStatus = _tasks.value.firstOrNull { it.id == task.id }?.status
         if (currentStatus == TaskStatus.CANCELLED) {
+            recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.CANCELLED, System.currentTimeMillis() - startMs, cacheHit, "使用者取消")
             return
         }
 
         if (!ok) {
             val endMs = System.currentTimeMillis()
+            val errMsg = "原生 PiH3Diffusion 推論回傳錯誤，請檢查 logcat 與模型權重完整性。"
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
                     progressMessage = "MNN 推論中止或失敗",
-                    errorMessage = "原生 PiH3Diffusion 推論回傳錯誤，請檢查 logcat 與模型權重完整性。"
+                    errorMessage = errMsg
                 )
             }
+            recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.FAILED, endMs - startMs, cacheHit, errMsg)
             return
         }
 
@@ -308,17 +339,82 @@ class TaskQueueRepository(private val context: Context) {
                     outputMp4Path = outMp4.absolutePath
                 )
             }
+            recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.COMPLETED, endMs - startMs, cacheHit, null)
         } else {
+            val errMsg = "找不到輸出影格或 MediaCodec 編碼失敗。"
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
                     progressMessage = "MP4 封裝失敗",
-                    errorMessage = "找不到輸出影格或 MediaCodec 編碼失敗。"
+                    errorMessage = errMsg
                 )
             }
+            recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.FAILED, endMs - startMs, cacheHit, errMsg)
         }
+    }
+
+    fun deletePromptHistoryEntry(entryId: String, deleteCacheFile: Boolean = false) {
+        val target = _promptHistory.value.firstOrNull { it.id == entryId }
+        _promptHistory.update { list -> list.filterNot { it.id == entryId } }
+        persistPromptHistory()
+        if (deleteCacheFile && target != null) {
+            val stillReferenced = _promptHistory.value.any { it.promptHash == target.promptHash }
+            if (!stillReferenced) {
+                runCatching { File(target.textBinPath).delete() }
+            }
+        }
+    }
+
+    fun hasCachedTextBin(prompt: String): Boolean {
+        val f = File(promptCacheDir, "prompt_${computePromptHash(prompt.trim())}.bin")
+        return f.exists() && f.length() > 8L
+    }
+
+    private fun computePromptHash(prompt: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(prompt.trim().toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun recordPromptHistory(
+        task: VideoTask,
+        promptHash: String,
+        cacheBinFile: File,
+        status: TaskStatus,
+        elapsedMs: Long,
+        cacheHit: Boolean,
+        errorMessage: String?
+    ) {
+        val entry = PromptHistoryEntry(
+            id = UUID.randomUUID().toString().take(8),
+            prompt = task.prompt,
+            promptHash = promptHash,
+            textBinPath = cacheBinFile.absolutePath,
+            textBinSizeBytes = if (cacheBinFile.exists()) cacheBinFile.length() else 0L,
+            mode = task.mode,
+            width = task.width,
+            height = task.height,
+            frames = task.frames,
+            steps = task.steps,
+            seed = task.seed,
+            status = status,
+            elapsedMs = elapsedMs,
+            cacheHit = cacheHit,
+            errorMessage = errorMessage,
+            timestampMs = System.currentTimeMillis()
+        )
+        _promptHistory.update { list -> (listOf(entry) + list).take(100) }
+        persistPromptHistory()
+    }
+
+    private fun persistPromptHistory() {
+        runCatching { historyFile.writeText(json.encodeToString(_promptHistory.value)) }
+    }
+
+    private fun loadPromptHistory(): List<PromptHistoryEntry> {
+        if (!historyFile.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<PromptHistoryEntry>>(historyFile.readText()) }.getOrDefault(emptyList())
     }
 
     private fun updateTask(taskId: String, transform: (VideoTask) -> VideoTask) {

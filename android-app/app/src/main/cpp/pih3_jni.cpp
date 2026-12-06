@@ -31,6 +31,7 @@ Java_com_example_pih3video_nativebridge_PiH3NativeBridge_nativeRunPiH3(
     jint backendType,
     jint modeOrdinal,
     jstring jPrompt,
+    jstring jTextBinCachePath,
     jstring jFirstFramePath,
     jstring jLastFramePath,
     jstring jOutputDir,
@@ -49,6 +50,7 @@ Java_com_example_pih3video_nativebridge_PiH3NativeBridge_nativeRunPiH3(
     PiH3Request req;
     req.mode = static_cast<PiH3Mode>(modeOrdinal);
     req.prompt = jstringToStdString(env, jPrompt);
+    req.precomputedTextBinPath = jstringToStdString(env, jTextBinCachePath);
     req.firstFramePath = jstringToStdString(env, jFirstFramePath);
     req.lastFramePath = jstringToStdString(env, jLastFramePath);
     req.outputDir = jstringToStdString(env, jOutputDir);

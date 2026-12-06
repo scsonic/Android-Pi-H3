@@ -1,8 +1,12 @@
 package com.example.pih3video.ui
 
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,6 +57,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pih3video.estimator.RamRiskLevel
 import com.example.pih3video.model.AspectRatioOption
 import com.example.pih3video.model.GenerationMode
+import com.example.pih3video.model.TaskStatus
+import com.example.pih3video.prompt.H3CameraPreset
+import com.example.pih3video.prompt.H3StylePreset
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -64,6 +72,7 @@ fun GenerateScreen(
 ) {
     val form by viewModel.form.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val promptHistory by viewModel.promptHistory.collectAsStateWithLifecycle()
     val estimate = viewModel.currentEstimate(form, settings)
 
     val pickFirstFrame = rememberLauncherForActivityResult(
@@ -116,15 +125,128 @@ fun GenerateScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // 2. Prompt
+            // 2. Prompt + Built-in H3 Prompt Rewriter (same Qwen3-VL-4B text encoder, zero extra RAM)
             OutlinedTextField(
                 value = form.prompt,
                 onValueChange = { txt -> viewModel.updateForm { it.copy(prompt = txt) } },
                 label = { Text("提示詞 (Prompt)") },
                 minLines = 3,
-                maxLines = 5,
+                maxLines = 6,
                 modifier = Modifier.fillMaxWidth()
             )
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("H3 Prompt 美化器", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = form.autoFormatH3,
+                                onCheckedChange = { checked -> viewModel.updateForm { it.copy(autoFormatH3 = checked) } }
+                            )
+                        }
+                        OutlinedButton(onClick = { viewModel.rewriteCurrentPrompt() }) {
+                            Text("✨ 立即美化預覽", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        H3StylePreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = form.h3Style == preset,
+                                onClick = { viewModel.updateForm { it.copy(h3Style = preset) } },
+                                label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        H3CameraPreset.entries.forEach { cam ->
+                            FilterChip(
+                                selected = form.h3Camera == cam,
+                                onClick = { viewModel.updateForm { it.copy(h3Camera = cam) } },
+                                label = { Text(cam.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    if (viewModel.hasCachedPromptBin(form.prompt)) {
+                        Text(
+                            text = "⚡ 已命中相同 Prompt 的 Text Encoder .bin 快取（本次將跳過 4B 編碼加速）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF2E7D32)
+                        )
+                    }
+                }
+            }
+
+            if (promptHistory.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "📜 Prompt 歷史紀錄與 .bin 快取（點擊直接套用）",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        promptHistory.take(6).forEach { entry ->
+                            val statusLabel = when (entry.status) {
+                                TaskStatus.COMPLETED -> "✅ 成功"
+                                TaskStatus.FAILED -> "❌ 失敗"
+                                TaskStatus.CANCELLED -> "⏹ 取消"
+                                else -> entry.status.label
+                            }
+                            val binKb = entry.textBinSizeBytes / 1024L
+                            val cacheTag = when {
+                                entry.cacheHit -> "⚡ 命中快取"
+                                binKb > 0L -> "💾 .bin ${binKb}KB"
+                                else -> "無快取"
+                            }
+                            Surface(
+                                tonalElevation = 1.dp,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.applyHistoryEntry(entry) }
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = entry.prompt.replace("\n", " "),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "$statusLabel • ${entry.formatElapsed()} • ${entry.width}×${entry.height} (${entry.frames}f) • $cacheTag",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // 3. First / Last Frame Pickers for I2VA & FL2VA
             if (form.mode == GenerationMode.I2VA || form.mode == GenerationMode.FL2VA) {
@@ -355,6 +477,19 @@ fun GenerateScreen(
                             color = ramColor
                         )
                     }
+                    val context = LocalContext.current
+                    val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                    val isCharging = plugged != 0
+                    Text(
+                        text = if (isCharging) {
+                            "⚡ 已接上電源 • 高效能模式就緒"
+                        } else {
+                            "🔌 建議插上電源並保持散熱（長時高算力生成）"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isCharging) Color(0xFF2E7D32) else Color(0xFFEF6C00)
+                    )
                 }
 
                 Spacer(Modifier.width(10.dp))

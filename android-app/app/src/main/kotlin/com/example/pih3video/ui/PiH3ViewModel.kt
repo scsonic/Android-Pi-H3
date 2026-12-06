@@ -10,7 +10,11 @@ import com.example.pih3video.estimator.ComputeEstimator
 import com.example.pih3video.model.AppSettings
 import com.example.pih3video.model.AspectRatioOption
 import com.example.pih3video.model.GenerationMode
+import com.example.pih3video.model.PromptHistoryEntry
 import com.example.pih3video.model.VideoTask
+import com.example.pih3video.prompt.H3CameraPreset
+import com.example.pih3video.prompt.H3PromptRewriter
+import com.example.pih3video.prompt.H3StylePreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +31,9 @@ data class GenerateFormState(
     val steps: Int = 2,
     val seedText: String = "42",
     val enableAudio: Boolean = true,
+    val autoFormatH3: Boolean = true,
+    val h3Style: H3StylePreset = H3StylePreset.CINEMATIC,
+    val h3Camera: H3CameraPreset = H3CameraPreset.AUTO,
     val firstFramePath: String? = null,
     val lastFramePath: String? = null
 )
@@ -36,6 +43,7 @@ class PiH3ViewModel(application: Application) : AndroidViewModel(application) {
 
     val tasks: StateFlow<List<VideoTask>> = repository.tasks
     val settings: StateFlow<AppSettings> = repository.settings
+    val promptHistory: StateFlow<List<PromptHistoryEntry>> = repository.promptHistory
 
     private val _form = MutableStateFlow(GenerateFormState())
     val form: StateFlow<GenerateFormState> = _form.asStateFlow()
@@ -68,12 +76,39 @@ class PiH3ViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
+    fun rewriteCurrentPrompt() {
+        _form.update { f ->
+            val rewritten = H3PromptRewriter.rewrite(
+                rawPrompt = f.prompt.ifBlank { "A scenic golden-hour coastal highway view" },
+                mode = f.mode,
+                durationSec = f.durationSec,
+                enableAudio = f.enableAudio,
+                style = f.h3Style,
+                camera = f.h3Camera
+            )
+            f.copy(prompt = rewritten)
+        }
+    }
+
     fun submitCurrentTask(): VideoTask {
         val f = _form.value
         val seed = f.seedText.toIntOrNull() ?: 42
+        val rawPrompt = f.prompt.ifBlank { "A scenic video" }
+        val finalPrompt = if (f.autoFormatH3) {
+            H3PromptRewriter.rewrite(
+                rawPrompt = rawPrompt,
+                mode = f.mode,
+                durationSec = f.durationSec,
+                enableAudio = f.enableAudio,
+                style = f.h3Style,
+                camera = f.h3Camera
+            )
+        } else {
+            rawPrompt
+        }
         return repository.enqueueTask(
             mode = f.mode,
-            prompt = f.prompt.ifBlank { "A scenic video" },
+            prompt = finalPrompt,
             megapixel = f.megapixel,
             aspectRatio = f.aspectRatio,
             durationSec = f.durationSec,
@@ -84,6 +119,20 @@ class PiH3ViewModel(application: Application) : AndroidViewModel(application) {
             lastFramePath = if (f.mode == GenerationMode.FL2VA) f.lastFramePath else null
         )
     }
+
+    fun applyHistoryEntry(entry: PromptHistoryEntry) {
+        _form.update { f ->
+            f.copy(
+                mode = entry.mode,
+                prompt = entry.prompt,
+                seedText = entry.seed.toString()
+            )
+        }
+    }
+
+    fun hasCachedPromptBin(prompt: String): Boolean = repository.hasCachedTextBin(prompt)
+    fun deletePromptHistory(entryId: String, deleteCacheFile: Boolean = false) =
+        repository.deletePromptHistoryEntry(entryId, deleteCacheFile)
 
     fun cancelTask(taskId: String) = repository.cancelTask(taskId)
     fun deleteTask(taskId: String) = repository.deleteTask(taskId)

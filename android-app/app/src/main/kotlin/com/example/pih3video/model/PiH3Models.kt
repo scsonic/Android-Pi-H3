@@ -135,3 +135,32 @@ data class VideoTask(
     val estimatedSeconds: Long = 0L,
     val estimatedMinRamGb: Double = 0.0
 )
+
+@Serializable
+data class PromptHistoryEntry(
+    val id: String,
+    val prompt: String,
+    val promptHash: String,
+    val textBinPath: String,
+    val textBinSizeBytes: Long = 0L,
+    val mode: GenerationMode,
+    val width: Int,
+    val height: Int,
+    val frames: Int,
+    val steps: Int,
+    val seed: Int,
+    val status: TaskStatus,
+    val elapsedMs: Long,
+    val cacheHit: Boolean = false,
+    val errorMessage: String? = null,
+    val timestampMs: Long
+) {
+    fun formatElapsed(): String {
+        val sec = (elapsedMs / 1000L).coerceAtLeast(0L)
+        return when {
+            sec < 60L -> "${sec}s"
+            sec < 3600L -> "${sec / 60L}m ${sec % 60L}s"
+            else -> "${sec / 3600L}h ${(sec % 3600L) / 60L}m"
+        }
+    }
+}

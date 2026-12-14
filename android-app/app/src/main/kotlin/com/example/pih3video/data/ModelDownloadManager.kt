@@ -16,9 +16,32 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class HfModelPack(val label: String, val sizeHint: String) {
-    HYBRID_INT4("Hybrid (INT4 DiT + INT8 Aux，推薦)", "~14.2 GB"),
-    FULL_INT8("Full INT8 (最高畫質)", "~24.5 GB")
+enum class HfModelPack(val label: String, val sizeHint: String, val repoUrl: String) {
+    TELA_FL2VA_W4A8(
+        "Tela FL2VA (T2V/I2V) W4A8",
+        "~11.0 GB",
+        "https://huggingface.co/sfumato-ai/MiniMax-H3-INT4/resolve/main"
+    ),
+    PIH3_DWD_2STEP(
+        "pi-H3 1.5 2-Step DWD Adapter (最快)",
+        "~3.5 GB",
+        "https://huggingface.co/Lakonik/pi-H3/resolve/main"
+    ),
+    PIH3_DWD_4STEP(
+        "pi-H3 1.5 4-Step DWD Adapter",
+        "~3.5 GB",
+        "https://huggingface.co/Lakonik/pi-H3/resolve/main"
+    ),
+    TELA_REF2VA_4STEP(
+        "Tela Ref2VA W4A8 Base",
+        "~11.0 GB",
+        "https://huggingface.co/sfumato-ai/MiniMax-H3-INT4/resolve/main"
+    ),
+    ANYFLOW2_REF2VA_4STEP(
+        "AnyFlow 2.0 Ref2VA 4-Step LoRA",
+        "~2.65 GB",
+        "https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors/resolve/main"
+    )
 }
 
 data class ModelDownloadState(
@@ -34,13 +57,11 @@ data class ModelDownloadState(
 )
 
 /**
- * Resumable Hugging Face weight downloader for evankuo/MiniMax-H3-pi-H3-1.5-2Step-DWD-MNN.
- * Supports HTTP Range resume (.part -> atomic rename), automatic redirect following (HF LFS CDN),
- * and skipping files that are already present in the target directory.
+ * Resumable Hugging Face weight downloader for official Tela W4A8 & pi-H3 / AnyFlow 2.0 adapters.
  */
 class ModelDownloadManager {
     companion object {
-        const val HF_REPO_ID = "evankuo/MiniMax-H3-pi-H3-1.5-2Step-DWD-MNN"
+        const val HF_REPO_ID = "sfumato-ai/MiniMax-H3-INT4"
         private const val BASE_URL = "https://huggingface.co/$HF_REPO_ID/resolve/main"
     }
 
@@ -53,51 +74,17 @@ class ModelDownloadManager {
     /**
      * Build the exact list of (remotePath, localFilename) pairs required by PiH3Diffusion.
      */
-    fun buildManifest(pack: HfModelPack): List<Pair<String, String>> {
-        val list = mutableListOf<Pair<String, String>>()
-        // 1. Common files (exact P0-aligned pack)
-        listOf(
-            "common/adaln_t_table.bin",
-            "common/attn_tile.mnn",
-            "common/dit_in_proj.mnn",
-            "common/dwd_attn_tile.mnn",
-            "common/dwd_register_tokens.bin",
-            "common/qwen_bpe_merges.txt",
-            "common/qwen_special_tokens.txt",
-            "common/tokenizer.txt",
-            "common/video_vae_encoder.mnn"
-        ).forEach { r -> list.add(r to r.substringAfterLast('/')) }
-
-        // 2. Unified Qwen3-VL-4B ClipProj v3.1 INT4 text encoder
-        list.add("text_encoder/qwen3_vl_4b_clipproj_v31_int4.mnn" to "qwen3_vl_4b_clipproj_v31_int4.mnn")
-        list.add("text_encoder/qwen3_vl_4b_clipproj_v31_int4.mnn.weight" to "qwen3_vl_4b_clipproj_v31_int4.mnn.weight")
-
-        // 3. INT8 Auxiliary modules (5-latent windowed SolH3DWDHead + TokenRefiner + OutProj t=0 & t=0.4)
-        listOf(
-            "int8/dit_out_proj_int8.mnn",
-            "int8/dit_out_proj_t04_int8.mnn",
-            "int8/dwd_in_int8.mnn",
-            "int8/dwd_out_first_int8.mnn",
-            "int8/dwd_out_rest_int8.mnn",
-            "int8/token_refiner_int8.mnn",
-            "int8/token_refiner_int8.mnn.weight"
-        ).forEach { r -> list.add(r to r.substringAfterLast('/')) }
-        for (i in 0 until 8) {
-            list.add("int8/dwd_block_${i}_qkv_int8.mnn" to "dwd_block_${i}_qkv_int8.mnn")
-            list.add("int8/dwd_block_${i}_ffn_int8.mnn" to "dwd_block_${i}_ffn_int8.mnn")
-        }
-
-        // 4. 50-layer DiT blocks (INT4 for Hybrid, INT8 for Full INT8)
-        val ditFolder = if (pack == HfModelPack.HYBRID_INT4) "int4" else "int8"
-        val ditTag = if (pack == HfModelPack.HYBRID_INT4) "int4" else "int8"
-        for (layer in 0 until 50) {
-            val idx = "%02d".format(layer)
-            val qkv = "dit_block_${idx}_qkv_${ditTag}.mnn"
-            val ffn = "dit_block_${idx}_ffn_${ditTag}.mnn"
-            list.add("$ditFolder/$qkv" to qkv)
-            list.add("$ditFolder/$ffn" to ffn)
-        }
-        return list
+    fun buildManifest(pack: HfModelPack): List<Pair<String, String>> = when (pack) {
+        HfModelPack.TELA_REF2VA_4STEP ->
+            listOf("dit/minimax-h3-ref2va-int4.safetensors" to "minimax-h3-ref2va-int4.safetensors")
+        HfModelPack.TELA_FL2VA_W4A8 ->
+            listOf("dit/minimax-h3-fl2va-int4.safetensors" to "minimax-h3-fl2va-int4.safetensors")
+        HfModelPack.PIH3_DWD_2STEP ->
+            listOf("pi_h3_1_5_2step_dwd_adapter/diffusion_pytorch_model.safetensors" to "pi_h3_1_5_2step_dwd_adapter.safetensors")
+        HfModelPack.PIH3_DWD_4STEP ->
+            listOf("pi_h3_1_5_4step_dwd_adapter/diffusion_pytorch_model.safetensors" to "pi_h3_1_5_4step_dwd_adapter.safetensors")
+        HfModelPack.ANYFLOW2_REF2VA_4STEP ->
+            listOf("anyflow2_h3_ref2va_33b_4step_bf16.safetensors" to "anyflow2_h3_ref2va_33b_4step_bf16.safetensors")
     }
 
     fun startDownload(pack: HfModelPack, targetDirPath: String, onFinished: () -> Unit) {
@@ -131,7 +118,7 @@ class ModelDownloadManager {
                         continue
                     }
 
-                    val urlStr = "$BASE_URL/$remotePath?download=true"
+                    val urlStr = "${pack.repoUrl}/$remotePath?download=true"
                     downloadSingleFileResumable(urlStr, finalFile, localName, doneCount, manifest.size)
                     doneCount++
                     _state.update {

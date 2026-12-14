@@ -11,8 +11,7 @@ import com.example.pih3video.model.GenerationMode
 import com.example.pih3video.model.PromptHistoryEntry
 import com.example.pih3video.model.TaskStatus
 import com.example.pih3video.model.VideoTask
-import com.example.pih3video.nativebridge.PiH3NativeBridge
-import com.example.pih3video.nativebridge.PiH3NativeProgressListener
+import com.example.pih3video.engine.TelaNativeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -123,8 +122,8 @@ class TaskQueueRepository(private val context: Context) {
     fun cancelTask(taskId: String) {
         val target = _tasks.value.firstOrNull { it.id == taskId } ?: return
         if (target.status == TaskStatus.RUNNING) {
-            if (PiH3NativeBridge.isNativeLoaded) {
-                PiH3NativeBridge.nativeCancel()
+            if (TelaNativeEngine.isNativeLoaded) {
+                TelaNativeEngine.nativeCancel()
             }
         }
         updateTask(taskId) {
@@ -151,25 +150,13 @@ class TaskQueueRepository(private val context: Context) {
         if (!dir.exists() || !dir.isDirectory) {
             return ModelDirStatus(false, 0, false, false, false, false)
         }
-        val ditBlocksFound = (0 until 50).count { idx ->
-            val fq4 = File(dir, "dit_block_%02d_qkv_int4.mnn".format(idx))
-            val fq8 = File(dir, "dit_block_%02d_qkv_int8.mnn".format(idx))
-            val f4 = File(dir, "dit_block_%02d_int4.mnn".format(idx))
-            val f8 = File(dir, "dit_block_%02d_int8.mnn".format(idx))
-            fq4.exists() || fq8.exists() || f4.exists() || f8.exists()
-        }
-        val hasDwd = File(dir, "dwd_in_int8.mnn").exists() ||
-            File(dir, "dwd_refiner_int8.mnn").exists() ||
-            File(dir, "dwd_refiner_int4.mnn").exists() ||
-            File(dir, "dwd_refiner.mnn").exists()
-        val hasQwen = File(dir, "qwen3_vl_4b_clipproj_v31_int4.mnn").exists() ||
-            File(dir, "qwen3_vl_4b/llm.mnn").exists() ||
-            File(dir, "qwen3_vl_4b_int4.mnn").exists()
-        val hasVaeEnc = File(dir, "video_vae_encoder_int4.mnn").exists() ||
-            File(dir, "video_vae_encoder.mnn").exists()
-        val hasAudioVae = File(dir, "audio_vae_decoder_int4.mnn").exists() ||
-            File(dir, "audio_vae_decoder.mnn").exists()
-        return ModelDirStatus(true, ditBlocksFound, hasDwd, hasQwen, hasVaeEnc, hasAudioVae)
+        val hasFl2va = File(dir, "minimax-h3-fl2va-int4.safetensors").exists()
+        val hasRef2va = File(dir, "minimax-h3-ref2va-int4.safetensors").exists()
+        val hasDwd = File(dir, "pi_h3_1_5_2step_dwd_adapter.safetensors").exists() ||
+            File(dir, "pi_h3_1_5_4step_dwd_adapter.safetensors").exists()
+        val hasAnyflow = File(dir, "anyflow2_h3_ref2va_33b_4step_bf16.safetensors").exists()
+        val ditBlocksFound = if (hasFl2va || hasRef2va) 50 else 0
+        return ModelDirStatus(true, ditBlocksFound, hasDwd, hasAnyflow, hasRef2va, hasFl2va)
     }
 
     private fun triggerQueueProcessing() {
@@ -194,7 +181,7 @@ class TaskQueueRepository(private val context: Context) {
                 startedAtMs = startMs,
                 stage = "init",
                 progressPercent = 1,
-                progressMessage = "正在初始化 MNN OpenCL 分層引擎..."
+                progressMessage = "正在初始化 Android-Tela W4A8 引擎..."
             )
         }
 
@@ -207,14 +194,14 @@ class TaskQueueRepository(private val context: Context) {
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "找不到 MNN 模型權重",
-                    errorMessage = "在 ${cfg.modelDir} 找不到 dit_block_00_int4.mnn 等分層權重檔，請先使用 converter/ 或 Colab 轉換並複製到手機。"
+                    progressMessage = "找不到 Tela W4A8 Safetensors 模型權重",
+                    errorMessage = "在 ${cfg.modelDir} 找不到 minimax-h3-fl2va-int4.safetensors 或 minimax-h3-ref2va-int4.safetensors，請至設定頁下載。"
                 )
             }
             return
         }
 
-        if (!PiH3NativeBridge.isNativeLoaded) {
+        if (!TelaNativeEngine.isNativeLoaded) {
             val endMs = System.currentTimeMillis()
             updateTask(task.id) {
                 it.copy(
@@ -222,7 +209,7 @@ class TaskQueueRepository(private val context: Context) {
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
                     progressMessage = "Native 引擎載入失敗",
-                    errorMessage = "libMNN.so / libpih3_jni.so 未載入（請確認裝置為 arm64-v8a）。"
+                    errorMessage = "libpih3_jni.so 未載入（請確認裝置為 arm64-v8a）。"
                 )
             }
             return
@@ -235,9 +222,19 @@ class TaskQueueRepository(private val context: Context) {
         val cacheHit = cacheBinFile.exists() && cacheBinFile.length() > 8L
         if (cacheHit) {
             updateTask(task.id) {
-                it.copy(progressMessage = "⚡ 命中 Prompt 快取 (.bin)，略過 Text Encoder...")
+                it.copy(progressMessage = "⚡ 命中 Prompt 快取 (.bin)，直接載入文字特徵...")
             }
         }
+
+        val isRef2va = cfg.telaVariant.ordinal == TelaNativeEngine.Variant.REF2VA_4STEP.id
+        val ckptFile = if (isRef2va) File(cfg.modelDir, "minimax-h3-ref2va-int4.safetensors")
+            else File(cfg.modelDir, "minimax-h3-fl2va-int4.safetensors")
+        val adapterFile = when {
+            isRef2va -> File(cfg.modelDir, "anyflow2_h3_ref2va_33b_4step_bf16.safetensors")
+            task.steps <= 2 -> File(cfg.modelDir, "pi_h3_1_5_2step_dwd_adapter.safetensors")
+            else -> File(cfg.modelDir, "pi_h3_1_5_4step_dwd_adapter.safetensors")
+        }
+        val dwdPath = if (!isRef2va && adapterFile.exists()) adapterFile.absolutePath else ""
 
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PiH3Video::InferenceWakeLock")
@@ -245,39 +242,32 @@ class TaskQueueRepository(private val context: Context) {
         val ok = try {
             runCatching { wakeLock?.acquire(4L * 60L * 60L * 1000L) }
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
-            PiH3NativeBridge.nativeRunPiH3(
-                modelDir = cfg.modelDir,
-                backendType = cfg.backendMode.mnnForwardType,
-                modeOrdinal = task.mode.ordinal,
-                prompt = task.prompt,
-                textBinCachePath = cacheBinFile.absolutePath,
-                firstFramePath = task.firstFramePath ?: "",
-                lastFramePath = task.lastFramePath ?: "",
-                outputDir = taskWorkDir.absolutePath,
+            TelaNativeEngine.nativeRunStreamingDiT(
+                checkpointPath = ckptFile.absolutePath,
+                adapterPath = if (adapterFile.exists()) adapterFile.absolutePath else "",
+                dwdPath = dwdPath,
+                textBinPath = if (cacheHit) cacheBinFile.absolutePath else "",
+                condLatentPath = task.firstFramePath ?: "",
+                outDir = taskWorkDir.absolutePath,
+                variantId = cfg.telaVariant.ordinal,
+                backendId = cfg.telaBackend.ordinal,
+                attnModeId = cfg.telaAttention.ordinal,
+                stepCacheId = cfg.telaStepCache.ordinal,
+                enableCodecOpsd = cfg.enableCodecOpsd,
                 width = task.width,
                 height = task.height,
                 frames = task.frames,
                 steps = task.steps,
                 seed = task.seed,
-                enableAudio = task.enableAudio,
-                ffnChunkSize = cfg.ffnChunkSize,
-                listener = object : PiH3NativeProgressListener {
-                    override fun onProgress(
-                        stage: String,
-                        currentStep: Int,
-                        totalSteps: Int,
-                        currentLayer: Int,
-                        totalLayers: Int,
-                        overallPercent: Int,
-                        message: String
-                    ) {
-                        updateTask(task.id) {
-                            it.copy(
-                                stage = stage,
-                                progressPercent = overallPercent.coerceIn(0, 97),
-                                progressMessage = message
-                            )
-                        }
+                progressListener = TelaNativeEngine.ProgressListener { step, totalSteps, layer, totalLayers, message ->
+                    val pct = (((step - 1).coerceAtLeast(0) * totalLayers + layer).toFloat() /
+                        (totalSteps * totalLayers).coerceAtLeast(1) * 95f).toInt().coerceIn(1, 96)
+                    updateTask(task.id) {
+                        it.copy(
+                            stage = "dit_denoise",
+                            progressPercent = pct,
+                            progressMessage = message
+                        )
                     }
                 }
             )
@@ -294,13 +284,13 @@ class TaskQueueRepository(private val context: Context) {
 
         if (!ok) {
             val endMs = System.currentTimeMillis()
-            val errMsg = "原生 PiH3Diffusion 推論回傳錯誤，請檢查 logcat 與模型權重完整性。"
+            val errMsg = "Android-Tela W4A8 推論回傳錯誤，請檢查 logcat 與模型權重完整性。"
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "MNN 推論中止或失敗",
+                    progressMessage = "Tela W4A8 推論中止或失敗",
                     errorMessage = errMsg
                 )
             }

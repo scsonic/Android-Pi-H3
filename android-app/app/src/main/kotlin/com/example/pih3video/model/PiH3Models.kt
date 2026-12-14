@@ -45,6 +45,35 @@ enum class BackendMode(val label: String, val mnnForwardType: Int) {
 }
 
 @Serializable
+enum class TelaModelVariant(val id: Int, val label: String) {
+    PI_H3_4STEP(1, "pi-H3 1.5 (4-Step W4A8 推薦)"),
+    REF2VA_4STEP(2, "Ref2VA AnyFlow 2.0 (4-Step W4A8)"),
+    PI_H3_2STEP(0, "pi-H3 1.5 (2-Step Draft)")
+}
+
+@Serializable
+enum class TelaComputeBackend(val id: Int, val label: String) {
+    HYBRID(2, "Hybrid i8mm+OpenCL (推薦)"),
+    NEON_I8MM(0, "ARM64 NEON i8mm"),
+    OPENCL(1, "Adreno OpenCL")
+}
+
+@Serializable
+enum class TelaAttentionMode(val id: Int, val label: String) {
+    SPARK_SAGE(3, "Spark + Sage INT8 + PV-Skip (推薦)"),
+    SAGE_INT8(1, "SageAttention INT8"),
+    SPARK_SPARSE(2, "Spark Sparse + PV-Skip"),
+    FLASH2(0, "FlashAttention-2")
+}
+
+@Serializable
+enum class TelaStepCacheMode(val id: Int, val label: String) {
+    TAYLORSEER(2, "TaylorSeer (4-Step 省 25%)"),
+    TEACACHE(1, "TeaCache (4-Step)"),
+    OFF(0, "關閉")
+}
+
+@Serializable
 data class GpuPreset(
     val id: String,
     val chipName: String,
@@ -77,14 +106,20 @@ object MobileGpuPresets {
 
 @Serializable
 data class AppSettings(
-    val selectedGpuPresetId: String = "sd8_elite",
-    val customTflops: Double = 4.6,
+    val selectedGpuPresetId: String = "sd8_gen2",
+    val customTflops: Double = 2.9,
     val sustainedEfficiency: Double = 0.55,
     val ufsReadGBs: Double = 3.5,
-    val modelDir: String = "/sdcard/Android/data/com.example.pih3video/files/PiH3_MNN",
+    val modelDir: String = "/sdcard/pih3_models",
     val quantMode: QuantMode = QuantMode.INT4,
     val backendMode: BackendMode = BackendMode.OPENCL,
-    val ffnChunkSize: Int = 2048
+    val ffnChunkSize: Int = 1024,
+    val useTelaNativeEngine: Boolean = true,
+    val telaVariant: TelaModelVariant = TelaModelVariant.PI_H3_4STEP,
+    val telaBackend: TelaComputeBackend = TelaComputeBackend.HYBRID,
+    val telaAttention: TelaAttentionMode = TelaAttentionMode.SPARK_SAGE,
+    val telaStepCache: TelaStepCacheMode = TelaStepCacheMode.TAYLORSEER,
+    val enableCodecOpsd: Boolean = true
 ) {
     val activePeakTflops: Double
         get() = if (selectedGpuPresetId == "custom") {

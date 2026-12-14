@@ -17,8 +17,13 @@ benchmark_videos/*/
 benchmark_videos/*.mp4
 release_benchmarks/
 demos/
+hf_release_staging/
+text_bins/
+chart.html
+ai_miku_demo.jpg
 
-# Android / iOS build outputs
+# Native / Android / iOS build outputs
+native-engine/build*/
 android-app/.gradle/
 android-app/.idea/
 android-app/local.properties

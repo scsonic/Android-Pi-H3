@@ -31,7 +31,7 @@ data class GenerateFormState(
     val megapixel: Double = 0.5,
     val aspectRatio: AspectRatioOption = AspectRatioOption.LANDSCAPE_16_9,
     val durationSec: Int = 5,
-    val steps: Int = 2,
+    val steps: Int = 4,
     val seedText: String = "42",
     val enableAudio: Boolean = true,
     val autoFormatH3: Boolean = true,

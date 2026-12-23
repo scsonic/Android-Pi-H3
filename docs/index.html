@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android-Tela — On-Device MiniMax-H3 / pi-H3 1.5 Video Generation on Snapdragon</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card: #131823;
+      --border: #232b3d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --accent2: #a371f7;
+      --green: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 48px 20px 28px;
+      text-align: center;
+    }
+    h1 {
+      font-size: clamp(2rem, 4vw, 3rem);
+      margin: 0 0 12px;
+      background: linear-gradient(135deg, #79c0ff, #d2a8ff);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle {
+      max-width: 780px;
+      margin: 0 auto 24px;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      color: var(--text);
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--card);
+      transition: border-color 0.15s, transform 0.15s;
+    }
+    .btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 16px 20px 64px;
+    }
+    h2 {
+      font-size: 1.5rem;
+      margin: 40px 0 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 20px;
+    }
+    .grid.portrait {
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card.featured {
+      grid-column: 1 / -1;
+    }
+    video {
+      width: 100%;
+      display: block;
+      background: #000;
+      max-height: 540px;
+      object-fit: contain;
+    }
+    .meta {
+      padding: 14px 16px;
+    }
+    .meta h3 {
+      margin: 0 0 6px;
+      font-size: 1.05rem;
+    }
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .tag {
+      font-size: 0.78rem;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #1c2333;
+      color: #a5d6ff;
+      border: 1px solid #2b354b;
+    }
+    .tag.time { color: #7ee787; border-color: #264d36; background: #12261b; }
+    .desc {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      background: var(--card);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.92rem;
+    }
+    th, td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    th { background: #192030; color: #c9d1d9; }
+    footer {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+      text-align: center;
+    }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Android-Tela</h1>
+    <p class="subtitle">
+      100% On-Device <strong>MiniMax-H3 / pi-H3 1.5 / AnyFlow 2.0 Ref2VA</strong> Video Generation on Android.<br />
+      Following <a href="https://github.com/sfumato-ai/tela" target="_blank" rel="noopener">sfumato-ai/tela</a> W4A8 algorithms,
+      ported to <strong>ARM64 NEON i8mm/SDOT + Qualcomm Adreno OpenCL</strong> with pure on-device <strong>SolH3DWDHead</strong> RGB decoding (zero cloud, zero Video VAE).
+    </p>
+    <div class="badges">
+      <span class="badge">Snapdragon 8 Gen 2 / QCS8550 (16 GB RAM)</span>
+      <span class="badge">W4A8 SVDQuant Streaming (RingFeeder)</span>
+      <span class="badge">Spark Sparse + SageAttention INT8</span>
+      <span class="badge">On-Device SolH3DWDHead</span>
+      <span class="badge">Peak RAM ~5.6 GB @ 1376×768 5s</span>
+    </div>
+    <div class="cta-row">
+      <a class="btn primary" href="https://github.com/scsonic/android-tela" target="_blank" rel="noopener">GitHub Repository</a>
+      <a class="btn" href="https://github.com/sfumato-ai/tela" target="_blank" rel="noopener">Upstream: sfumato-ai/tela</a>
+      <a class="btn" href="https://huggingface.co/sfumato-ai/MiniMax-H3-INT4" target="_blank" rel="noopener">Official W4A8 Weights</a>
+    </div>
+  </header>
+
+  <main>
+    <h2>Flagship 5-Second On-Device Demos (124 Frames @ 24 fps, pi-H3 1.5 2-Step)</h2>
+    <div class="grid">
+      <article class="card featured">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/hd5_1376x768_5s_124f_car.mp4"></video>
+        <div class="meta">
+          <h3>Coastal Highway Ferrari — 1376×768 Full 5 Seconds (124 Frames)</h3>
+          <div class="tags">
+            <span class="tag">1376×768 (16:9)</span>
+            <span class="tag">124 frames (5.17s @ 24fps)</span>
+            <span class="tag">pi-H3 1.5 2-Step + SolH3DWDHead</span>
+            <span class="tag">34,056 tokens • Spark Sparse Step 2 (2.8×)</span>
+            <span class="tag time">16h 30m 26s (59,426s)</span>
+          </div>
+          <p class="desc">Generated &amp; decoded 100% on Qualcomm QCS8550 (16 GB RAM) with chunked QKV/OutProj/FFN/DWD (~5.6 GB peak RAM), zero cloud, zero Video VAE.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/demo5s_01_surfing_960x544_5s.mp4"></video>
+        <div class="meta">
+          <h3>High-Speed Ocean Barrel Surfing — 960×544 (5s Landscape)</h3>
+          <div class="tags">
+            <span class="tag">960×544 (16:9)</span>
+            <span class="tag">124 frames (5s)</span>
+            <span class="tag">2-Step + SolH3DWDHead</span>
+            <span class="tag time">5h 20m 32s (19,232s)</span>
+          </div>
+          <p class="desc">Fast-action barrel wave drop-in with exploding sea spray and tropical coastline tracking.</p>
+        </div>
+      </article>
+    </div>
+
+    <h2>Vertical 9:16 5-Second High-Motion Demos (544×960, 124 Frames @ 24 fps)</h2>
+    <div class="grid portrait">
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/demo5s_02_basketball_544x960_5s.mp4"></video>
+        <div class="meta">
+          <h3>Golden-Hour Streetball Slam Dunk — 544×960 (5s Portrait)</h3>
+          <div class="tags">
+            <span class="tag">544×960 (9:16)</span>
+            <span class="tag">124 frames (5s)</span>
+            <span class="tag">2-Step + SolH3DWDHead</span>
+            <span class="tag time">5h 20m 12s (19,212s)</span>
+          </div>
+          <p class="desc">Full drive-to-dunk sequence with dynamic camera tilt, backlit sunset rim lighting, and crisp backboard/net detail.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/demo5s_03_cyberpunk_544x960_5s.mp4"></video>
+        <div class="meta">
+          <h3>Cyberpunk Rain Motorcycle Chase — 544×960 (5s Portrait)</h3>
+          <div class="tags">
+            <span class="tag">544×960 (9:16)</span>
+            <span class="tag">124 frames (5s)</span>
+            <span class="tag">2-Step + SolH3DWDHead</span>
+            <span class="tag time">5h 19m 10s (19,150s)</span>
+          </div>
+          <p class="desc">High-speed neon rain chase with wet asphalt reflections, rear-tire mist spray, and motion blur.</p>
+        </div>
+      </article>
+    </div>
+
+    <h2>1376×768 HD 22-Frame &amp; Ref2VA 4-Step Demos</h2>
+    <div class="grid">
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/hd4_1376x768_22f_waterfall.mp4"></video>
+        <div class="meta">
+          <h3>Tropical Jungle Waterfall Aerial — 1376×768 (22f)</h3>
+          <div class="tags">
+            <span class="tag">1376×768</span>
+            <span class="tag">22 frames</span>
+            <span class="tag">2-Step + SolH3DWDHead</span>
+            <span class="tag time">1h 36m 18s (5,778s)</span>
+          </div>
+          <p class="desc">Aerial drone sweep over sunlit rising mist, emerald pool, and dense rainforest canopy.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/hd2_1376x768_22f_cyberpunk.mp4"></video>
+        <div class="meta">
+          <h3>Cyberpunk Rain Street — 1376×768 (22f)</h3>
+          <div class="tags">
+            <span class="tag">1376×768</span>
+            <span class="tag">22 frames</span>
+            <span class="tag">2-Step + SolH3DWDHead</span>
+            <span class="tag time">1h 38m 45s</span>
+          </div>
+          <p class="desc">Full-width 1376×768 neon reflections and wet road spray rendered in 2 steps.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/hd3_1376x768_22f_basketball.mp4"></video>
+        <div class="meta">
+          <h3>Sunset Streetball Dunk — 1376×768 (22f)</h3>
+          <div class="tags">
+            <span class="tag">1376×768</span>
+            <span class="tag">22 frames</span>
+            <span class="tag">2-Step + SolH3DWDHead</span>
+            <span class="tag time">1h 37m 25s (5,845s)</span>
+          </div>
+          <p class="desc">Wide-format golden-hour dunk sequence with full Blocks 46–49 FP16 overlay.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <video controls autoplay muted loop playsinline preload="metadata" src="demos/tela_anyflow2_4step_ref2va_miku.mp4"></video>
+        <div class="meta">
+          <h3>AnyFlow 2.0 Ref2VA 4-Step — 384×512 (22f)</h3>
+          <div class="tags">
+            <span class="tag">384×512</span>
+            <span class="tag">22 frames</span>
+            <span class="tag">Ref2VA 4-Step (AnyFlow 2.0)</span>
+            <span class="tag time">&lt; 550 MB DiT RAM</span>
+          </div>
+          <p class="desc">Reference-image-guided character video generation with Horizon Basis LoRA and CodecOPSD/PCRG.</p>
+        </div>
+      </article>
+    </div>
+
+    <h2>Timed On-Device Benchmark Summary (Snapdragon 8 Gen 2 / QCS8550)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Demo</th>
+          <th>Model / Steps</th>
+          <th>Resolution</th>
+          <th>Frames</th>
+          <th>Decoder</th>
+          <th>Wall-Clock Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Coastal Ferrari (5s HD)</td>
+          <td>pi-H3 1.5 (2-Step)</td>
+          <td>1376×768</td>
+          <td>124 (5s)</td>
+          <td>On-Device SolH3DWDHead</td>
+          <td><strong>16h 30m 26s</strong> (59,426s)</td>
+        </tr>
+        <tr>
+          <td>Ocean Barrel Surfing (5s)</td>
+          <td>pi-H3 1.5 (2-Step)</td>
+          <td>960×544</td>
+          <td>124 (5s)</td>
+          <td>On-Device SolH3DWDHead</td>
+          <td><strong>5h 20m 32s</strong> (19,232s)</td>
+        </tr>
+        <tr>
+          <td>Streetball Dunk (5s Portrait)</td>
+          <td>pi-H3 1.5 (2-Step)</td>
+          <td>544×960</td>
+          <td>124 (5s)</td>
+          <td>On-Device SolH3DWDHead</td>
+          <td><strong>5h 20m 12s</strong> (19,212s)</td>
+        </tr>
+        <tr>
+          <td>Cyberpunk Rain Chase (5s Portrait)</td>
+          <td>pi-H3 1.5 (2-Step)</td>
+          <td>544×960</td>
+          <td>124 (5s)</td>
+          <td>On-Device SolH3DWDHead</td>
+          <td><strong>5h 19m 10s</strong> (19,150s)</td>
+        </tr>
+        <tr>
+          <td>Jungle Waterfall / Basketball / Cyberpunk</td>
+          <td>pi-H3 1.5 (2-Step)</td>
+          <td>1376×768</td>
+          <td>22</td>
+          <td>On-Device SolH3DWDHead</td>
+          <td><strong>1h 36m – 1h 38m</strong></td>
+        </tr>
+        <tr>
+          <td>Coastal Ferrari (Preview)</td>
+          <td>pi-H3 1.5 (2-Step)</td>
+          <td>512×320</td>
+          <td>22</td>
+          <td>On-Device SolH3DWDHead</td>
+          <td><strong>19m 18s</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+
+  <footer>
+    Built with <strong>Android-Tela</strong> • All W4A8 formats, Spark/Sage/Flash attention rules, and SolH3DWDHead math follow
+    <a href="https://github.com/sfumato-ai/tela" target="_blank" rel="noopener">sfumato-ai/tela</a>.
+  </footer>
+</body>
+</html>

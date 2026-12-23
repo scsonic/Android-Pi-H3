@@ -97,14 +97,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## On-Device Benchmarks & Demo Videos (Qualcomm Snapdragon 8 Gen 2 / QCS8550, 16 GB RAM)
 
-*(Timed showcase demo videos are currently rendering on-device and will be added here with exact wall-clock timings.)*
+🎬 **[Watch All Timed On-Device Demo Videos on GitHub Pages → https://scsonic.github.io/android-tela/](https://scsonic.github.io/android-tela/)**
 
-| Model / Mode | Resolution | Frames | Steps | Backend & Attention | Decoder | Elapsed Time |
+| Demo / Model | Resolution | Frames | Steps | Backend & Attention | Decoder | Elapsed Time |
 | :--- | :---: | :---: | :---: | :--- | :--- | :---: |
-| `pi-H3 1.5` (T2VA) | `512×320` | 22 | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **19m 18s** |
-| `pi-H3 1.5` (T2VA) | `1376×768` | 22 | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **1h 38m 04s** |
-| `pi-H3 1.5` (T2VA) | `1376×768` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | *In Progress* |
-| `AnyFlow 2.0` (Ref2VA) | `384×512` | 22 | 4 | Hybrid NEON `i8mm` + Adreno OpenCL | Video VAE | Verified (`< 550 MB` DiT RAM) |
+| `pi-H3 1.5` Coastal Ferrari | `512×320` | 22 | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **19m 18s** |
+| `pi-H3 1.5` Waterfall / Basketball / Cyberpunk / Car | `1376×768` | 22 | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **1h 36m 18s – 1h 38m 45s** |
+| `pi-H3 1.5` Surfing (Landscape 5s) | `960×544` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 20m 32s** (19,232s) |
+| `pi-H3 1.5` Basketball Dunk (Portrait 5s) | `544×960` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 20m 12s** (19,212s) |
+| `pi-H3 1.5` Cyberpunk Rain Chase (Portrait 5s) | `544×960` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 19m 10s** (19,150s) |
+| `pi-H3 1.5` Coastal Ferrari (HD 5s) | `1376×768` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **16h 30m 26s** (59,426s) |
+| `AnyFlow 2.0` (Ref2VA Miku) | `384×512` | 22 | 4 | Hybrid NEON `i8mm` + Adreno OpenCL | Video VAE | Verified (`< 550 MB` DiT RAM) |
 
 ---
 

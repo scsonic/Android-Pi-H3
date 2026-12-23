@@ -23,6 +23,14 @@
 
 ---
 
+## App Screenshots
+
+| Generation & Prompt Enhancer | Tela W4A8 Engine & Accelerators | Model Streaming & Official HF Downloader |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/01_generate.png" width="260" alt="Generate screen" /> | <img src="docs/screenshots/03_settings.png" width="260" alt="Tela W4A8 engine settings" /> | <img src="docs/screenshots/04_settings_models.png" width="260" alt="Model weights and downloader" /> |
+
+---
+
 ## Key Features & Tela-Compatible Algorithms
 
 | Subsystem | Upstream Tela Concept | Android-Tela Mobile Implementation |

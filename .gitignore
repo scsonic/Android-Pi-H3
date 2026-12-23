@@ -16,7 +16,7 @@ mnn_out/
 benchmark_videos/*/
 benchmark_videos/*.mp4
 release_benchmarks/
-demos/
+/demos/
 hf_release_staging/
 text_bins/
 chart.html

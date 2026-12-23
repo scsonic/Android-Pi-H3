@@ -1,10 +1,25 @@
 # Android-Tela
 
-**On-Device MiniMax-H3 / pi-H3 1.5 / Ref2VA Video Generation Engine for Android (Snapdragon / ARM64)**
+**On-Device MiniMax-H3 / pi-H3 1.5 / Ref2VA Video Generation App & Engine for Android (Snapdragon / ARM64)**
 
-`android-tela` is a bare-metal C++20 & Kotlin Android video generation engine inspired by and format-compatible with **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. It ports Tela's quantized **W4A8** streaming DiT architecture, sparse/quantized attention kernels, step-caching planners, and on-device **SolH3DWDHead** pixel refiner from CUDA to **ARM64 NEON (`i8mm` / `SDOT` / `FP16`) + Qualcomm Adreno OpenCL**, enabling photorealistic `1376×768` video generation directly on flagship Android smartphones without cloud servers or a separate 4.8 GB Video VAE.
+🎬 **[Live Demo Videos (GitHub Pages)](https://scsonic.github.io/android-tela/)** &nbsp;•&nbsp; 📦 **[Download Latest Release APK](https://github.com/scsonic/android-tela/releases/latest)** &nbsp;•&nbsp; 🔗 **[Upstream: sfumato-ai/tela](https://github.com/sfumato-ai/tela)**
 
-> **Credits & Upstream Reference**: All model formats, quantization layouts, adapter overlay rules, attention heuristics, and DWD head mathematics follow **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. No re-uploaded or converted weights are required — `android-tela` loads official Tela & Lakonik `.safetensors` checkpoints directly.
+`android-tela` is a bare-metal C++20 & Kotlin Android video generation engine inspired by and format-compatible with **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. It ports Tela's quantized **W4A8** streaming DiT architecture, sparse/quantized attention kernels, step-caching planners, and on-device **SolH3DWDHead** pixel refiner from CUDA to **ARM64 NEON (`i8mm` / `SDOT` / `FP16`) + Qualcomm Adreno OpenCL**, enabling photorealistic `1376×768` and 5-second `960×544` / `544×960` video generation directly on flagship Android smartphones without cloud servers or a separate 4.8 GB Video VAE.
+
+> **Credits & Upstream Reference**: All model formats, quantization layouts, adapter overlay rules, attention heuristics, and DWD head mathematics follow **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. No custom or re-uploaded weights are required — `android-tela` loads official Tela & Lakonik `.safetensors` checkpoints directly.
+
+---
+
+## Quick Start (Install Release APK)
+
+1. **Download & Install the APK**:
+   Grab the latest pre-built ARM64 Release APK from **[GitHub Releases](https://github.com/scsonic/android-tela/releases/latest)** (`AndroidTela-*-arm64-v8a-release.apk`) and install it on your Snapdragon Android phone (12–16 GB RAM recommended).
+2. **Download Official Weights** (in-app Settings downloader or manual copy to `/sdcard/pih3_models/`):
+   - No custom Hugging Face mirror needed — use the official weights referenced by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** below.
+3. **Generate**:
+   Choose resolution (`960×544`, `544×960`, `1376×768`), duration (`22` frames or `124` frames / 5s), and backend (`Hybrid CPU+GPU`, `Spark + Sage INT8`) right in the app.
+
+*(For developers who want headless `adb` benchmarking or CLI batch rendering, see [docs/CLI_GUIDE.md](docs/CLI_GUIDE.md).)*
 
 ---
 
@@ -27,71 +42,12 @@
 `android-tela` reads the exact `.safetensors` files referenced by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** directly from their official Hugging Face repositories:
 
 | Role | Official Hugging Face Repository | File | Size |
-| :--- | :--- | :--- | :--- |
+| :--- | :--- | :--- | :---: |
 | **FL2VA / pi-H3 Base DiT (W4A8)** | [`sfumato-ai/MiniMax-H3-INT4`](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4) | `dit/minimax-h3-fl2va-int4.safetensors` | ~11.0 GB |
 | **Ref2VA Base DiT (W4A8)** | [`sfumato-ai/MiniMax-H3-INT4`](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4) | `dit/minimax-h3-ref2va-int4.safetensors` | ~11.0 GB |
 | **pi-H3 1.5 2-Step DWD Adapter** | [`Lakonik/pi-H3`](https://huggingface.co/Lakonik/pi-H3) | `pi_h3_1_5_2step_dwd_adapter/diffusion_pytorch_model.safetensors` | ~3.5 GB |
 | **pi-H3 1.5 4-Step DWD Adapter** | [`Lakonik/pi-H3`](https://huggingface.co/Lakonik/pi-H3) | `pi_h3_1_5_4step_dwd_adapter/diffusion_pytorch_model.safetensors` | ~3.5 GB |
 | **AnyFlow 2.0 Ref2VA 4-Step LoRA** | [`sfumato-ai/AnyFlow2-H3-safetensors`](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) | `anyflow2_h3_ref2va_33b_4step_bf16.safetensors` | ~2.65 GB |
-
-Place the downloaded `.safetensors` files in `/sdcard/pih3_models/` on your Android device (or use the built-in resumable downloader in the Android App's Settings screen).
-
----
-
-## Repository Structure
-
-```text
-android-tela/
-├── native-engine/          # Pure C++20 engine (ARM64 NEON i8mm/SDOT + Adreno OpenCL)
-│   ├── include/pih3/       # Headers: w4a8, attention, cache_plan, codecopsd, ring_feeder, h3_model, dwd_decoder
-│   ├── src/
-│   │   ├── kernels/        # w4a8_neon.cpp, w4a8_opencl.cpp, attn_neon.cpp, attn_opencl.cpp
-│   │   ├── runtime/        # safetensors.cpp, ring_feeder.cpp, cache_plan.cpp, codecopsd.cpp, thread_pool.cpp, opencl_runtime.cpp
-│   │   └── models/         # h3_dit.cpp (50-layer streaming DiT + LoRA/Overlay), dwd_decoder.cpp (SolH3DWDHead)
-│   └── apps/pih3_cli.cpp   # Standalone Android ARM64 CLI for headless benchmarking & batch rendering
-├── android-app/            # Jetpack Compose Android App (JNI -> libpih3_jni.so -> native-engine)
-└── converter/              # Helper scripts (precomputed text embeddings & optional VAE verification)
-```
-
----
-
-## Build & Run
-
-### 1. Build Standalone Android ARM64 CLI (`pih3_cli`)
-
-```bash
-export ANDROID_NDK_HOME=/path/to/android-ndk
-cmake -S native-engine -B native-engine/build_android_arm64 \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-30 \
-  -DCMAKE_BUILD_TYPE=Release
-cmake --build native-engine/build_android_arm64 --target pih3_cli -j8
-```
-
-Push and run on a Snapdragon 8 Gen 2 / QCS8550 (16 GB RAM) device:
-
-```bash
-adb push native-engine/build_android_arm64/pih3_cli /data/local/tmp/pih3_cli
-adb shell chmod +x /data/local/tmp/pih3_cli
-
-adb shell "/data/local/tmp/pih3_cli \
-  --checkpoint /sdcard/pih3_models/minimax-h3-fl2va-int4.safetensors \
-  --adapter /sdcard/pih3_models/pi_h3_1_5_2step_dwd_adapter.safetensors \
-  --dwd /sdcard/pih3_models/pi_h3_1_5_2step_dwd_adapter.safetensors \
-  --text-bin /data/local/tmp/text_03_driving.bin \
-  --size 1376x768 --frames 22 --steps 2 \
-  --backend hybrid --attn spark+sage \
-  --out-dir /data/local/tmp/out_frames"
-```
-
-### 2. Build Android App (APK)
-
-```bash
-cd android-app
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
 
 ---
 
@@ -107,7 +63,18 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | `pi-H3 1.5` Basketball Dunk (Portrait 5s) | `544×960` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 20m 12s** (19,212s) |
 | `pi-H3 1.5` Cyberpunk Rain Chase (Portrait 5s) | `544×960` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 19m 10s** (19,150s) |
 | `pi-H3 1.5` Coastal Ferrari (HD 5s) | `1376×768` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **16h 30m 26s** (59,426s) |
-| `AnyFlow 2.0` (Ref2VA Miku) | `384×512` | 22 | 4 | Hybrid NEON `i8mm` + Adreno OpenCL | Video VAE | Verified (`< 550 MB` DiT RAM) |
+
+---
+
+## Build Android App from Source
+
+```bash
+cd android-app
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+For headless CLI builds (`pih3_cli`), see **[docs/CLI_GUIDE.md](docs/CLI_GUIDE.md)**.
 
 ---
 

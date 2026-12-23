@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional release tag (e.g. v0.3.0) to publish a GitHub Release'
+        description: 'Optional release tag (e.g. v0.3.0) to publish a versioned GitHub Release'
         required: false
         default: ''
 
@@ -58,14 +58,21 @@ jobs:
         working-directory: android-app
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease
+          ./gradlew assembleRelease assembleDebug
 
       - name: Prepare Release Artifacts
+        id: prep
         run: |
-          TAG="${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}"
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="latest"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           mkdir -p release-artifacts
           cp -f android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/AndroidTela-${TAG}-arm64-v8a-release.apk"
-          cp -f android-app/app/build/outputs/apk/debug/app-debug.apk "release-artifacts/AndroidTela-${TAG}-arm64-v8a-debug.apk"
           cp -f native-engine/build_ci_arm64/pih3_cli "release-artifacts/pih3_cli-${TAG}-android-arm64"
           ls -lh release-artifacts/
 
@@ -75,12 +82,13 @@ jobs:
           name: Android-Tela-Artifacts
           path: release-artifacts/*
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+      - name: Publish GitHub Release (Automatic on main & v* tags)
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
-          name: "Android-Tela ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}"
+          tag_name: ${{ steps.prep.outputs.tag }}
+          name: "Android-Tela (${{ steps.prep.outputs.tag }})"
+          make_latest: true
           generate_release_notes: true
           files: |
             release-artifacts/*

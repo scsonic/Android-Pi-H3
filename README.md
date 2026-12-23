@@ -76,6 +76,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 For headless CLI builds (`pih3_cli`), see **[docs/CLI_GUIDE.md](docs/CLI_GUIDE.md)**.
 
+## Roadmap
+
+- **Android (ARM64 NEON `i8mm` + Adreno OpenCL)**: Available now via [GitHub Releases](https://github.com/scsonic/android-tela/releases/latest).
+- **iOS (`ios-app/`, Apple Silicon / Metal)**: **Coming Soon**.
+
 ---
 
 ## Acknowledgements

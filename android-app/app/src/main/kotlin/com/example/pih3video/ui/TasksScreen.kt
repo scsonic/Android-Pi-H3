@@ -54,7 +54,7 @@ fun TasksScreen(
     if (tasks.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "目前沒有任務\n請在「生成」分頁輸入參數並送出",
+                text = "No tasks yet\nConfigure parameters in the Generate tab and submit.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -70,7 +70,7 @@ fun TasksScreen(
     ) {
         item {
             Text(
-                text = "任務佇列 (${tasks.size})",
+                text = "Task Queue (${tasks.size})",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -127,11 +127,11 @@ private fun TaskCard(
                 Row {
                     if (task.status == TaskStatus.QUEUED || task.status == TaskStatus.RUNNING) {
                         IconButton(onClick = onCancel) {
-                            Icon(Icons.Default.Cancel, contentDescription = "取消任務")
+                            Icon(Icons.Default.Cancel, contentDescription = "Cancel task")
                         }
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = "刪除任務")
+                        Icon(Icons.Default.Delete, contentDescription = "Delete task")
                     }
                 }
             }
@@ -145,7 +145,7 @@ private fun TaskCard(
 
             Text(
                 text = String.format(
-                    "%.2f MP (%dx%d) • %ds (%d幀) • %d Steps • 預估 RAM ≥ %.2f GB",
+                    "%.2f MP (%dx%d) • %ds (%df) • %d Steps • Est. RAM ≥ %.2f GB",
                     task.megapixel, task.width, task.height, task.durationSec, task.frames, task.steps, task.estimatedMinRamGb
                 ),
                 style = MaterialTheme.typography.bodySmall,
@@ -167,20 +167,20 @@ private fun TaskCard(
             // Timestamps: Created, Processing Duration, Completed
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "建立時間: ${formatTimestamp(task.createdAtMs)}",
+                    text = "Created: ${formatTimestamp(task.createdAtMs)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 task.processingDurationMs?.let { dur ->
                     Text(
-                        text = "處理時間: ${formatElapsed(dur)}",
+                        text = "Elapsed: ${formatElapsed(dur)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 task.completedAtMs?.let { done ->
                     Text(
-                        text = "完成時間: ${formatTimestamp(done)}",
+                        text = "Completed: ${formatTimestamp(done)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -189,7 +189,7 @@ private fun TaskCard(
 
             task.errorMessage?.let { err ->
                 Text(
-                    text = "錯誤: $err",
+                    text = "Error: $err",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFC62828)
                 )
@@ -198,7 +198,7 @@ private fun TaskCard(
             task.outputMp4Path?.let { mp4Path ->
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "輸出 MP4: $mp4Path",
+                    text = "Output MP4: $mp4Path",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 2,
@@ -223,7 +223,7 @@ private fun TaskCard(
                 ) {
                     Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("播放 MP4")
+                    Text("Play MP4")
                 }
             }
         }

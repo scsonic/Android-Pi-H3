@@ -53,7 +53,7 @@ class TaskQueueRepository(private val context: Context) {
         // Recover any tasks that were RUNNING when app was killed
         val recovered = _tasks.value.map {
             if (it.status == TaskStatus.RUNNING) {
-                it.copy(status = TaskStatus.QUEUED, progressMessage = "重新排入佇列...")
+                it.copy(status = TaskStatus.QUEUED, progressMessage = "Re-queued...")
             } else it
         }
         if (recovered != _tasks.value) {
@@ -109,7 +109,7 @@ class TaskQueueRepository(private val context: Context) {
             status = TaskStatus.QUEUED,
             stage = "queued",
             progressPercent = 0,
-            progressMessage = "排隊等待執行...",
+            progressMessage = "Waiting in queue...",
             estimatedSeconds = est.estimatedTotalSeconds,
             estimatedMinRamGb = est.minFreeRamGb
         )
@@ -130,7 +130,7 @@ class TaskQueueRepository(private val context: Context) {
             it.copy(
                 status = TaskStatus.CANCELLED,
                 completedAtMs = System.currentTimeMillis(),
-                progressMessage = "已由使用者取消"
+                progressMessage = "Cancelled by user"
             )
         }
     }
@@ -181,7 +181,7 @@ class TaskQueueRepository(private val context: Context) {
                 startedAtMs = startMs,
                 stage = "init",
                 progressPercent = 1,
-                progressMessage = "正在初始化 Android-Tela W4A8 引擎..."
+                progressMessage = "Initializing Android-Tela W4A8 engine..."
             )
         }
 
@@ -194,8 +194,8 @@ class TaskQueueRepository(private val context: Context) {
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "找不到 Tela W4A8 Safetensors 模型權重",
-                    errorMessage = "在 ${cfg.modelDir} 找不到 minimax-h3-fl2va-int4.safetensors 或 minimax-h3-ref2va-int4.safetensors，請至設定頁下載。"
+                    progressMessage = "Tela W4A8 safetensors weights not found",
+                    errorMessage = "Could not find minimax-h3-fl2va-int4.safetensors or minimax-h3-ref2va-int4.safetensors in ${cfg.modelDir}. Please download them in Settings."
                 )
             }
             return
@@ -208,8 +208,8 @@ class TaskQueueRepository(private val context: Context) {
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "Native 引擎載入失敗",
-                    errorMessage = "libpih3_jni.so 未載入（請確認裝置為 arm64-v8a）。"
+                    progressMessage = "Failed to load native engine",
+                    errorMessage = "libpih3_jni.so failed to load (arm64-v8a device required)."
                 )
             }
             return
@@ -222,7 +222,7 @@ class TaskQueueRepository(private val context: Context) {
         val cacheHit = cacheBinFile.exists() && cacheBinFile.length() > 8L
         if (cacheHit) {
             updateTask(task.id) {
-                it.copy(progressMessage = "⚡ 命中 Prompt 快取 (.bin)，直接載入文字特徵...")
+                it.copy(progressMessage = "⚡ Prompt cache (.bin) hit, loading cached text features...")
             }
         }
 
@@ -278,19 +278,19 @@ class TaskQueueRepository(private val context: Context) {
 
         val currentStatus = _tasks.value.firstOrNull { it.id == task.id }?.status
         if (currentStatus == TaskStatus.CANCELLED) {
-            recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.CANCELLED, System.currentTimeMillis() - startMs, cacheHit, "使用者取消")
+            recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.CANCELLED, System.currentTimeMillis() - startMs, cacheHit, "Cancelled by user")
             return
         }
 
         if (!ok) {
             val endMs = System.currentTimeMillis()
-            val errMsg = "Android-Tela W4A8 推論回傳錯誤，請檢查 logcat 與模型權重完整性。"
+            val errMsg = "Android-Tela W4A8 inference failed. Check logcat and model weight integrity."
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "Tela W4A8 推論中止或失敗",
+                    progressMessage = "Tela W4A8 inference failed",
                     errorMessage = errMsg
                 )
             }
@@ -302,7 +302,7 @@ class TaskQueueRepository(private val context: Context) {
             it.copy(
                 stage = "mux_mp4",
                 progressPercent = 98,
-                progressMessage = "正在封裝 H.264 MP4..."
+                progressMessage = "Muxing H.264 MP4..."
             )
         }
 
@@ -318,7 +318,7 @@ class TaskQueueRepository(private val context: Context) {
             // Export MP4 to public Movies/PiH3Video/ Gallery folder and remove temporary PNG frames
             val galleryUri = VideoMp4Muxer.exportMp4ToGallery(context, outMp4, outMp4.name)
             runCatching { taskWorkDir.deleteRecursively() }
-            val savedNote = if (galleryUri != null) "生成完成（已存為 MP4 並匯出至相簿 Movies/PiH3Video）" else "生成完成（已存為 MP4）"
+            val savedNote = if (galleryUri != null) "Completed (saved MP4 to Movies/PiH3Video)" else "Completed (saved MP4)"
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.COMPLETED,
@@ -332,13 +332,13 @@ class TaskQueueRepository(private val context: Context) {
             }
             recordPromptHistory(task, promptHash, cacheBinFile, TaskStatus.COMPLETED, endMs - startMs, cacheHit, null)
         } else {
-            val errMsg = "找不到輸出影格或 MediaCodec 編碼失敗。"
+            val errMsg = "Output frames not found or MediaCodec muxing failed."
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "MP4 封裝失敗",
+                    progressMessage = "MP4 muxing failed",
                     errorMessage = errMsg
                 )
             }

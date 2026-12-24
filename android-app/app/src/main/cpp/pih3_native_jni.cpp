@@ -137,7 +137,7 @@ Java_com_example_pih3video_engine_TelaNativeEngine_nativeRunStreamingDiT(
 
         if (!dwdPath.empty() && !outDir.empty() && !vid_feat.empty()) {
             if (progressListener && onProgress) {
-                jstring msg = env->NewStringUTF("SolH3DWDHead 正在端側解碼 RGB 影格...");
+                jstring msg = env->NewStringUTF("SolH3DWDHead decoding RGB frames on-device...");
                 env->CallVoidMethod(progressListener, onProgress, steps, steps, 50, 50, msg);
                 env->DeleteLocalRef(msg);
             }

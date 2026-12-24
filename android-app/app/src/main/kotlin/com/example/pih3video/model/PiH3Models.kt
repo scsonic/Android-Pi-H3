@@ -6,9 +6,9 @@ import kotlin.math.sqrt
 
 @Serializable
 enum class GenerationMode(val label: String, val description: String) {
-    T2VA("T2VA", "純文字生影片 + 音訊"),
-    I2VA("I2VA", "首幀圖生影片 + 音訊"),
-    FL2VA("FL2VA", "首尾幀生影片 + 音訊")
+    T2VA("T2VA", "Text to Video + Audio"),
+    I2VA("I2VA", "Image to Video + Audio"),
+    FL2VA("FL2VA", "First/Last Frame to Video + Audio")
 }
 
 @Serializable
@@ -34,33 +34,33 @@ enum class AspectRatioOption(val label: String, val ratioW: Double, val ratioH: 
 
 @Serializable
 enum class QuantMode(val label: String, val layerWeightGb: Double, val totalDitGb: Double) {
-    INT4("INT4 (推薦，單層 ~210MB)", 0.21, 11.0),
-    INT8("INT8 (較高畫質，單層 ~400MB)", 0.40, 20.5)
+    INT4("INT4 (Recommended, ~210 MB/layer)", 0.21, 11.0),
+    INT8("INT8 (Higher Precision, ~400 MB/layer)", 0.40, 20.5)
 }
 
 @Serializable
 enum class BackendMode(val label: String, val mnnForwardType: Int) {
-    OPENCL("OpenCL GPU (推薦)", 3),
-    CPU("CPU (僅除錯用)", 0)
+    OPENCL("OpenCL GPU (Recommended)", 3),
+    CPU("CPU (Debug Only)", 0)
 }
 
 @Serializable
 enum class TelaModelVariant(val id: Int, val label: String) {
-    PI_H3_4STEP(1, "pi-H3 1.5 (4-Step W4A8 推薦)"),
+    PI_H3_4STEP(1, "pi-H3 1.5 (4-Step W4A8)"),
     REF2VA_4STEP(2, "Ref2VA AnyFlow 2.0 (4-Step W4A8)"),
-    PI_H3_2STEP(0, "pi-H3 1.5 (2-Step Draft)")
+    PI_H3_2STEP(0, "pi-H3 1.5 (2-Step W4A8, Recommended)")
 }
 
 @Serializable
 enum class TelaComputeBackend(val id: Int, val label: String) {
-    HYBRID(2, "Hybrid i8mm+OpenCL (推薦)"),
+    HYBRID(2, "Hybrid i8mm + OpenCL (Recommended)"),
     NEON_I8MM(0, "ARM64 NEON i8mm"),
     OPENCL(1, "Adreno OpenCL")
 }
 
 @Serializable
 enum class TelaAttentionMode(val id: Int, val label: String) {
-    SPARK_SAGE(3, "Spark + Sage INT8 + PV-Skip (推薦)"),
+    SPARK_SAGE(3, "Spark + Sage INT8 + PV-Skip (Recommended)"),
     SAGE_INT8(1, "SageAttention INT8"),
     SPARK_SPARSE(2, "Spark Sparse + PV-Skip"),
     FLASH2(0, "FlashAttention-2")
@@ -68,9 +68,9 @@ enum class TelaAttentionMode(val id: Int, val label: String) {
 
 @Serializable
 enum class TelaStepCacheMode(val id: Int, val label: String) {
-    TAYLORSEER(2, "TaylorSeer (4-Step 省 25%)"),
-    TEACACHE(1, "TeaCache (4-Step)"),
-    OFF(0, "關閉")
+    TAYLORSEER(2, "TaylorSeer (5+ Steps)"),
+    TEACACHE(1, "TeaCache (5+ Steps)"),
+    OFF(0, "Off")
 }
 
 @Serializable
@@ -98,7 +98,7 @@ object MobileGpuPresets {
         GpuPreset("exynos_2400", "Samsung Exynos 2400", "Xclipse 940 (RDNA3)", 3.4, 0.50, 3.5),
         GpuPreset("tensor_g4", "Google Tensor G4", "Mali-G715 MC7", 1.9, 0.45, 2.2),
         GpuPreset("tensor_g3", "Google Tensor G3", "Mali-G715 MC7", 1.7, 0.43, 2.0),
-        GpuPreset("custom", "自訂 GPU 算力", "Custom TFLOPS", 3.0, 0.55, 3.0)
+        GpuPreset("custom", "Custom GPU", "Custom TFLOPS", 3.0, 0.55, 3.0)
     )
 
     fun findById(id: String): GpuPreset = ALL.firstOrNull { it.id == id } ?: ALL.first()
@@ -134,11 +134,11 @@ data class AppSettings(
 
 @Serializable
 enum class TaskStatus(val label: String) {
-    QUEUED("排隊中"),
-    RUNNING("計算中"),
-    COMPLETED("已完成"),
-    FAILED("失敗"),
-    CANCELLED("已取消")
+    QUEUED("Queued"),
+    RUNNING("Running"),
+    COMPLETED("Completed"),
+    FAILED("Failed"),
+    CANCELLED("Cancelled")
 }
 
 @Serializable
@@ -164,7 +164,7 @@ data class VideoTask(
     val status: TaskStatus = TaskStatus.QUEUED,
     val stage: String = "queued",
     val progressPercent: Int = 0,
-    val progressMessage: String = "等待佇列執行...",
+    val progressMessage: String = "Waiting in queue...",
     val outputMp4Path: String? = null,
     val errorMessage: String? = null,
     val estimatedSeconds: Long = 0L,

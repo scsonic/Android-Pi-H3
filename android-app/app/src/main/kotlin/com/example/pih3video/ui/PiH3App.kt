@@ -34,8 +34,8 @@ fun PiH3App(viewModel: PiH3ViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.MovieCreation, contentDescription = "生成") },
-                    label = { Text("生成") }
+                    icon = { Icon(Icons.Default.MovieCreation, contentDescription = "Generate") },
+                    label = { Text("Generate") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -48,16 +48,16 @@ fun PiH3App(viewModel: PiH3ViewModel = viewModel()) {
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.List, contentDescription = "任務")
+                            Icon(Icons.Default.List, contentDescription = "Tasks")
                         }
                     },
-                    label = { Text("任務") }
+                    label = { Text("Tasks") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "設定") },
-                    label = { Text("設定") }
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                    label = { Text("Settings") }
                 )
             }
         }

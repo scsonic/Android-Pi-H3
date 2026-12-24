@@ -4,20 +4,20 @@ import com.example.pih3video.model.GenerationMode
 import java.util.Locale
 
 enum class H3StylePreset(val label: String, val openingTag: String) {
-    CINEMATIC("電影實拍", "Live-action, cinematic"),
-    ANIME_2D("2D 動畫", "2D-animated, detailed hand-painted anime film style"),
-    MACRO_COMMERCIAL("微距廣告", "Live-action, macro commercial close-up"),
-    DOCUMENTARY("自然紀錄", "Live-action, natural documentary cinematography"),
-    VINTAGE_FILM("底片復古", "Live-action, 35mm vintage film aesthetic")
+    CINEMATIC("Cinematic", "Live-action, cinematic"),
+    ANIME_2D("2D Anime", "2D-animated, detailed hand-painted anime film style"),
+    MACRO_COMMERCIAL("Macro Ad", "Live-action, macro commercial close-up"),
+    DOCUMENTARY("Documentary", "Live-action, natural documentary cinematography"),
+    VINTAGE_FILM("35mm Film", "Live-action, 35mm vintage film aesthetic")
 }
 
 enum class H3CameraPreset(val label: String, val clause: String) {
-    AUTO("自動運鏡", "a smooth tracking shot follows the main subject with natural motion"),
-    PUSH_IN_SLOW("緩慢前推", "the camera pushes in with small amplitude at slow speed toward the subject"),
-    TRACKING_FAST("高速跟拍", "a low-angle tracking shot at fast speed follows the subject in continuous motion"),
-    ARC_SHOT("環繞運鏡", "the camera moves in a slow arc shot around the subject"),
-    PULL_OUT("緩慢拉遠", "the camera pulls out with small amplitude at slow speed revealing the surrounding environment"),
-    STATIC_CLOSEUP("固定特寫", "the camera holds a steady static close-up shot with shallow depth of field")
+    AUTO("Auto Track", "a smooth tracking shot follows the main subject with natural motion"),
+    PUSH_IN_SLOW("Slow Push-In", "the camera pushes in with small amplitude at slow speed toward the subject"),
+    TRACKING_FAST("Fast Track", "a low-angle tracking shot at fast speed follows the subject in continuous motion"),
+    ARC_SHOT("Orbit Arc", "the camera moves in a slow arc shot around the subject"),
+    PULL_OUT("Slow Pull-Out", "the camera pulls out with small amplitude at slow speed revealing the surrounding environment"),
+    STATIC_CLOSEUP("Static Close-Up", "the camera holds a steady static close-up shot with shallow depth of field")
 }
 
 /**

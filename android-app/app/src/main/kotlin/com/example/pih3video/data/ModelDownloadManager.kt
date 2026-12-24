@@ -23,7 +23,7 @@ enum class HfModelPack(val label: String, val sizeHint: String, val repoUrl: Str
         "https://huggingface.co/sfumato-ai/MiniMax-H3-INT4/resolve/main"
     ),
     PIH3_DWD_2STEP(
-        "pi-H3 1.5 2-Step DWD Adapter (最快)",
+        "pi-H3 1.5 2-Step DWD Adapter (Fastest)",
         "~3.5 GB",
         "https://huggingface.co/Lakonik/pi-H3/resolve/main"
     ),
@@ -98,7 +98,7 @@ class ModelDownloadManager {
                 pack = pack,
                 completedFiles = 0,
                 totalFiles = manifest.size,
-                statusMessage = "正在連線 Hugging Face ($HF_REPO_ID)..."
+                statusMessage = "Connecting to Hugging Face ($HF_REPO_ID)..."
             )
             try {
                 var doneCount = 0
@@ -112,7 +112,7 @@ class ModelDownloadManager {
                                 completedFiles = doneCount,
                                 currentFileName = localName,
                                 currentFilePercent = 100,
-                                statusMessage = "已存在略過 ($doneCount/${manifest.size}): $localName"
+                                statusMessage = "Skipped existing ($doneCount/${manifest.size}): $localName"
                             )
                         }
                         continue
@@ -125,14 +125,14 @@ class ModelDownloadManager {
                         it.copy(
                             completedFiles = doneCount,
                             currentFilePercent = 100,
-                            statusMessage = "已完成 $doneCount/${manifest.size}: $localName"
+                            statusMessage = "Completed $doneCount/${manifest.size}: $localName"
                         )
                     }
                 }
                 _state.update {
                     it.copy(
                         isDownloading = false,
-                        statusMessage = "✅ 全部 ${manifest.size} 個模型檔已下載完成！",
+                        statusMessage = "✅ All ${manifest.size} model files downloaded!",
                         errorMessage = null
                     )
                 }
@@ -141,7 +141,7 @@ class ModelDownloadManager {
                 _state.update {
                     it.copy(
                         isDownloading = false,
-                        statusMessage = "已暫停下載（下次點擊可自動續傳）",
+                        statusMessage = "Download paused (resumable on next tap)",
                         errorMessage = null
                     )
                 }
@@ -149,7 +149,7 @@ class ModelDownloadManager {
                 _state.update {
                     it.copy(
                         isDownloading = false,
-                        statusMessage = "下載中斷（可重新點擊自動續傳）",
+                        statusMessage = "Download interrupted (tap again to resume)",
                         errorMessage = e.message ?: e.javaClass.simpleName
                     )
                 }
@@ -233,7 +233,7 @@ class ModelDownloadManager {
                                             currentFileName = localName,
                                             currentFilePercent = pct,
                                             speedMBps = speed,
-                                            statusMessage = "下載中 (${doneCount + 1}/$totalCount): $localName ($pct% • ${String.format("%.1f", speed)} MB/s)"
+                                            statusMessage = "Downloading (${doneCount + 1}/$totalCount): $localName ($pct% • ${String.format("%.1f", speed)} MB/s)"
                                         )
                                     }
                                     lastTickMs = now

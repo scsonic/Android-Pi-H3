@@ -10,9 +10,9 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 enum class RamRiskLevel(val label: String) {
-    SAFE("12GB 順跑 / 8GB 需清背景"),
-    TIGHT("建議 12GB RAM（8GB 易 OOM）"),
-    HIGH_RISK("需 12GB–16GB RAM")
+    SAFE("Smooth on 12 GB / Close apps on 8 GB"),
+    TIGHT("12 GB RAM recommended (8 GB may OOM)"),
+    HIGH_RISK("12–16 GB RAM required")
 }
 
 data class ComputeEstimate(

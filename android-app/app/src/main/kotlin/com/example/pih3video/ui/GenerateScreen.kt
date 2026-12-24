@@ -102,7 +102,7 @@ fun GenerateScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Pi-H3 2-Step 生成參數",
+                text = "Android-Tela Generation",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -129,7 +129,7 @@ fun GenerateScreen(
             OutlinedTextField(
                 value = form.prompt,
                 onValueChange = { txt -> viewModel.updateForm { it.copy(prompt = txt) } },
-                label = { Text("提示詞 (Prompt)") },
+                label = { Text("Prompt") },
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth()
@@ -149,7 +149,7 @@ fun GenerateScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("H3 Prompt 美化器", style = MaterialTheme.typography.labelLarge)
+                            Text("H3 Prompt Enhancer", style = MaterialTheme.typography.labelLarge)
                             Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = form.autoFormatH3,
@@ -157,7 +157,7 @@ fun GenerateScreen(
                             )
                         }
                         OutlinedButton(onClick = { viewModel.rewriteCurrentPrompt() }) {
-                            Text("✨ 立即美化預覽", style = MaterialTheme.typography.labelMedium)
+                            Text("✨ Enhance Preview", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     FlowRow(
@@ -186,7 +186,7 @@ fun GenerateScreen(
                     }
                     if (viewModel.hasCachedPromptBin(form.prompt)) {
                         Text(
-                            text = "⚡ 已命中相同 Prompt 的 Text Encoder .bin 快取（本次將跳過 4B 編碼加速）",
+                            text = "⚡ Cached Text Encoder .bin hit (skipping text encoding)",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF2E7D32)
                         )
@@ -205,21 +205,21 @@ fun GenerateScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "📜 Prompt 歷史紀錄與 .bin 快取（點擊直接套用）",
+                            text = "📜 Prompt History & .bin Cache (tap to apply)",
                             style = MaterialTheme.typography.labelLarge
                         )
                         promptHistory.take(6).forEach { entry ->
                             val statusLabel = when (entry.status) {
-                                TaskStatus.COMPLETED -> "✅ 成功"
-                                TaskStatus.FAILED -> "❌ 失敗"
-                                TaskStatus.CANCELLED -> "⏹ 取消"
+                                TaskStatus.COMPLETED -> "✅ Done"
+                                TaskStatus.FAILED -> "❌ Failed"
+                                TaskStatus.CANCELLED -> "⏹ Cancelled"
                                 else -> entry.status.label
                             }
                             val binKb = entry.textBinSizeBytes / 1024L
                             val cacheTag = when {
-                                entry.cacheHit -> "⚡ 命中快取"
+                                entry.cacheHit -> "⚡ Cache Hit"
                                 binKb > 0L -> "💾 .bin ${binKb}KB"
-                                else -> "無快取"
+                                else -> "No Cache"
                             }
                             Surface(
                                 tonalElevation = 1.dp,
@@ -259,7 +259,7 @@ fun GenerateScreen(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("輸入關鍵影格 (Image / First-Last Frame)", style = MaterialTheme.typography.labelLarge)
+                        Text("Reference Keyframes (Image / First-Last Frame)", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -275,7 +275,7 @@ fun GenerateScreen(
                                 Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = form.firstFramePath?.let { "首幀: ${File(it).name}" } ?: "選擇首幀 (First)",
+                                    text = form.firstFramePath?.let { "First: ${File(it).name}" } ?: "Select First Frame",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -292,7 +292,7 @@ fun GenerateScreen(
                                     Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = form.lastFramePath?.let { "尾幀: ${File(it).name}" } ?: "選擇尾幀 (Last)",
+                                        text = form.lastFramePath?.let { "Last: ${File(it).name}" } ?: "Select Last Frame",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -316,7 +316,7 @@ fun GenerateScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("解析度 (Megapixel)", style = MaterialTheme.typography.labelLarge)
+                        Text("Resolution (Megapixel)", style = MaterialTheme.typography.labelLarge)
                         Text(
                             text = String.format("%.2f MP  (%d × %d)", form.megapixel, estimate.width, estimate.height),
                             style = MaterialTheme.typography.bodyMedium,
@@ -341,7 +341,7 @@ fun GenerateScreen(
                             )
                         }
                     }
-                    Text("畫面比例", style = MaterialTheme.typography.labelMedium)
+                    Text("Aspect Ratio", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AspectRatioOption.entries.forEach { ratio ->
                             FilterChip(
@@ -366,9 +366,9 @@ fun GenerateScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("影片長度 (Duration)", style = MaterialTheme.typography.labelLarge)
+                        Text("Duration", style = MaterialTheme.typography.labelLarge)
                         Text(
-                            text = "${form.durationSec} 秒  (${estimate.frames} 幀 @ 24fps • ${estimate.totalTokens} tokens)",
+                            text = "${form.durationSec}s  (${estimate.frames} frames @ 24fps • ${estimate.totalTokens} tokens)",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -386,16 +386,16 @@ fun GenerateScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("蒸餾步數", style = MaterialTheme.typography.labelLarge)
+                        Text("Steps", style = MaterialTheme.typography.labelLarge)
                         FilterChip(
                             selected = form.steps == 2,
                             onClick = { viewModel.updateForm { it.copy(steps = 2) } },
-                            label = { Text("2 Steps (快)") }
+                            label = { Text("2 Steps (Fast)") }
                         )
                         FilterChip(
                             selected = form.steps == 4,
                             onClick = { viewModel.updateForm { it.copy(steps = 4) } },
-                            label = { Text("4 Steps (細)") }
+                            label = { Text("4 Steps (Fine)") }
                         )
                     }
 
@@ -413,7 +413,7 @@ fun GenerateScreen(
                             modifier = Modifier.width(140.dp)
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("同步生成音訊", style = MaterialTheme.typography.bodyMedium)
+                            Text("Joint Audio", style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = form.enableAudio,
@@ -445,13 +445,13 @@ fun GenerateScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             Icons.Default.Schedule,
-                            contentDescription = "預估時間",
+                            contentDescription = "Estimated time",
                             modifier = Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "預估 ${estimate.formatDuration()} (${String.format("%.0f", estimate.totalTflops)} TFLOPs)",
+                            text = "Est. ${estimate.formatDuration()} (${String.format("%.0f", estimate.totalTflops)} TFLOPs)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -465,13 +465,13 @@ fun GenerateScreen(
                         }
                         Icon(
                             Icons.Default.Memory,
-                            contentDescription = "最低可用 RAM",
+                            contentDescription = "Minimum free RAM",
                             modifier = Modifier.size(14.dp),
                             tint = ramColor
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "最低可用 ${estimate.formatRam()} • ${estimate.ramRiskLevel.label}",
+                            text = "Min free ${estimate.formatRam()} • ${estimate.ramRiskLevel.label}",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = ramColor
@@ -483,9 +483,9 @@ fun GenerateScreen(
                     val isCharging = plugged != 0
                     Text(
                         text = if (isCharging) {
-                            "⚡ 已接上電源 • 高效能模式就緒"
+                            "⚡ Power connected • Sustained performance ready"
                         } else {
-                            "🔌 建議插上電源並保持散熱（長時高算力生成）"
+                            "🔌 Plug in charger & keep device cool for long renders"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isCharging) Color(0xFF2E7D32) else Color(0xFFEF6C00)
@@ -509,7 +509,7 @@ fun GenerateScreen(
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("送出任務")
+                    Text("Submit")
                 }
             }
         }

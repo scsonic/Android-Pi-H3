@@ -215,25 +215,19 @@ AttnClKernels& attn_cl() {
 }
 
 void convert_f32_to_f16_buf(const float* src, fp16_t* dst, std::size_t n) {
-    const int chunks = std::max(1, ThreadPool::global().num_threads());
-    ThreadPool::global().parallel_for(chunks, [&](int, int c0, int c1) {
-        for (int c = c0; c < c1; ++c) {
-            const std::size_t i0 = (n * static_cast<std::size_t>(c)) / static_cast<std::size_t>(chunks);
-            const std::size_t i1 = (n * static_cast<std::size_t>(c + 1)) / static_cast<std::size_t>(chunks);
-            std::size_t i = i0;
+    // Single-threaded NEON so attention_opencl never contends with ThreadPool::global() during hybrid CPU+GPU Attention!
+    std::size_t i = 0;
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-            __fp16* dp = reinterpret_cast<__fp16*>(dst);
-            for (; i + 8 <= i1; i += 8) {
-                float16x4_t lo = vcvt_f16_f32(vld1q_f32(src + i));
-                float16x4_t hi = vcvt_f16_f32(vld1q_f32(src + i + 4));
-                vst1q_f16(dp + i, vcombine_f16(lo, hi));
-            }
-            for (; i < i1; ++i) dp[i] = static_cast<__fp16>(src[i]);
+    __fp16* dp = reinterpret_cast<__fp16*>(dst);
+    for (; i + 8 <= n; i += 8) {
+        float16x4_t lo = vcvt_f16_f32(vld1q_f32(src + i));
+        float16x4_t hi = vcvt_f16_f32(vld1q_f32(src + i + 4));
+        vst1q_f16(dp + i, vcombine_f16(lo, hi));
+    }
+    for (; i < n; ++i) dp[i] = static_cast<__fp16>(src[i]);
 #else
-            for (; i < i1; ++i) dst[i] = f32_to_fp16(src[i]);
+    for (; i < n; ++i) dst[i] = f32_to_fp16(src[i]);
 #endif
-        }
-    });
 }
 
 constexpr std::uint64_t kClRW = (1ULL << 0);
@@ -272,24 +266,22 @@ bool attention_opencl(const float* Q, const float* K, const float* V, float* Out
         v_f16.resize(elems);
         convert_f32_to_f16_buf(Q + head_offset, q_f16.data(), elems);
         convert_f32_to_f16_buf(V + head_offset, v_f16.data(), elems);
-        // Pack K transposed as [cur_heads, 32, seq_len, 4] FP16 (half4[32, N]) for 100% coalesced GPU QK^T!
-        ThreadPool::global().parallel_for(cur_heads, [&](int, int lh0, int lh1) {
-            for (int lh = lh0; lh < lh1; ++lh) {
-                const float* kh = K + static_cast<std::size_t>(h0 + lh) * seq_len * 128;
-                fp16_t* kt = kt_f16.data() + static_cast<std::size_t>(lh) * seq_len * 128;
-                for (int n = 0; n < seq_len; ++n) {
-                    const float* row = kh + static_cast<std::size_t>(n) * 128;
-                    for (int d4 = 0; d4 < 32; ++d4) {
-                        fp16_t* dst = kt + (static_cast<std::size_t>(d4) * seq_len + n) * 4;
+        // Pack K transposed as [cur_heads, 32, seq_len, 4] FP16 (single-threaded NEON: zero ThreadPool contention!)
+        for (int lh = 0; lh < cur_heads; ++lh) {
+            const float* kh = K + static_cast<std::size_t>(h0 + lh) * seq_len * 128;
+            fp16_t* kt = kt_f16.data() + static_cast<std::size_t>(lh) * seq_len * 128;
+            for (int n = 0; n < seq_len; ++n) {
+                const float* row = kh + static_cast<std::size_t>(n) * 128;
+                for (int d4 = 0; d4 < 32; ++d4) {
+                    fp16_t* dst = kt + (static_cast<std::size_t>(d4) * seq_len + n) * 4;
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-                        vst1_f16(reinterpret_cast<__fp16*>(dst), vcvt_f16_f32(vld1q_f32(row + d4 * 4)));
+                    vst1_f16(reinterpret_cast<__fp16*>(dst), vcvt_f16_f32(vld1q_f32(row + d4 * 4)));
 #else
-                        for (int j = 0; j < 4; ++j) dst[j] = f32_to_fp16(row[d4 * 4 + j]);
+                    for (int j = 0; j < 4; ++j) dst[j] = f32_to_fp16(row[d4 * 4 + j]);
 #endif
-                    }
                 }
             }
-        });
+        }
 
         const std::size_t tile_elems = static_cast<std::size_t>(cur_heads) * BQ * seq_len;
         void* b_q = rt.alloc_buffer(elems * 2, kClReadOnlyCopy, q_f16.data());

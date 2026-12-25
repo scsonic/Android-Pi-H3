@@ -1112,11 +1112,30 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                     }
                 }
 
-                // 2b. QK RMSNorm + 3D MMRoPE + Accelerated Attention
+                // 2b. QK RMSNorm + 3D MMRoPE + Heterogeneous 75% GPU / 25% CPU Parallel Attention!
                 apply_qk_norm_and_rope(Q.data(), kH3Heads, total_tokens, kH3HeadDim, blk.q_norm, cos96, sin96);
                 apply_qk_norm_and_rope(K.data(), kH3Heads, total_tokens, kH3HeadDim, blk.k_norm, cos96, sin96);
 
-                if ((cfg.backend == ComputeBackend::OpenCL || (tgpu_ && cfg.backend != ComputeBackend::NeonI8mm)) &&
+                const bool spark_active = !attn_cfg.force_dense &&
+                                          (total_tokens >= attn_cfg.spark_min_rows) &&
+                                          (attn_cfg.mode == AttnMode::SparkSparse || attn_cfg.mode == AttnMode::SparkSage);
+                if (tgpu_ && cfg.backend == ComputeBackend::HybridHetero && total_tokens >= 2048 && !spark_active) {
+                    // Split 56 heads: 42 heads (75%) on Adreno 740 FP16 OpenCL + 14 heads (25%) concurrently on ARM64 SDOT CPU!
+                    constexpr int kGpuHeads = 42;
+                    constexpr int kCpuHeads = kH3Heads - kGpuHeads;
+                    const std::size_t cpu_off = static_cast<std::size_t>(kGpuHeads) * total_tokens * kH3HeadDim;
+                    std::thread cpu_attn_thr([&] {
+                        attention_neon(Q.data() + cpu_off, K.data() + cpu_off, V.data() + cpu_off,
+                                       attn_out.data() + cpu_off, kCpuHeads, total_tokens, kH3HeadDim, attn_cfg);
+                    });
+                    const bool gpu_ok = attention_opencl(Q.data(), K.data(), V.data(), attn_out.data(),
+                                                         kGpuHeads, total_tokens, kH3HeadDim, attn_cfg);
+                    cpu_attn_thr.join();
+                    if (!gpu_ok) {
+                        attention_neon(Q.data(), K.data(), V.data(), attn_out.data(),
+                                       kGpuHeads, total_tokens, kH3HeadDim, attn_cfg);
+                    }
+                } else if ((cfg.backend == ComputeBackend::OpenCL || (tgpu_ && cfg.backend != ComputeBackend::NeonI8mm)) &&
                     attention_opencl(Q.data(), K.data(), V.data(), attn_out.data(), kH3Heads, total_tokens, kH3HeadDim, attn_cfg)) {
                 } else {
                     attention_neon(Q.data(), K.data(), V.data(), attn_out.data(), kH3Heads, total_tokens, kH3HeadDim, attn_cfg);
@@ -1138,7 +1157,9 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                             }
                         }
                         if (blk.out_proj_overlay) {
-                            run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
+                            if (!(tgpu_ && tgpu_f16_dense_opencl(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, o_chunk.data()))) {
+                                run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
+                            }
                             if (blk.out_lora_a && blk.out_lora_b)
                                 add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
                         } else if (tgpu_) {
@@ -1171,8 +1192,11 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                     for (int off = 0; off < total_tokens; off += cfg.ffn_chunk) {
                         const int len = std::min(cfg.ffn_chunk, total_tokens - off);
                         if (blk.fc1_overlay) {
-                            run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
-                                                     blk.fc1_overlay, ffn_mid.data());
+                            if (!(tgpu_ && tgpu_f16_swiglu_swapped_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
+                                                                          blk.fc1_overlay, ffn_mid.data()))) {
+                                run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
+                                                         blk.fc1_overlay, ffn_mid.data());
+                            }
                         } else if (tgpu_) {
                             tgpu_w4a16_swiglu_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len,
                                                      tgpu_->layer_blob(layer), tgpu_->header().fc1, ffn_mid.data(),
@@ -1182,7 +1206,9 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                                        blk.fc1_lora_a, blk.fc1_lora_b);
                         }
                         if (blk.fc2_overlay) {
-                            run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
+                            if (!(tgpu_ && tgpu_f16_dense_opencl(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, ffn_out.data()))) {
+                                run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
+                            }
                         } else if (tgpu_) {
                             tgpu_w4a16_gemm_opencl(ffn_mid.data(), len, tgpu_->layer_blob(layer), tgpu_->header().fc2, ffn_out.data(), fc2_gpu.get());
                             if (blk.fc2_lora_a && blk.fc2_lora_b)

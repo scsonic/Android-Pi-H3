@@ -131,4 +131,10 @@ bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
                               const TensorView* lora_a = nullptr, const TensorView* lora_b = nullptr,
                               const TgpuLinearGpuHandle* preloaded = nullptr);
 
+// Adreno OpenCL FP16xFP16 Dense GEMM for Blocks 46-49 Full FP16 Overlays (Y[M,N] = X[M,K] @ W[N,K]^T)
+bool tgpu_f16_dense_opencl(const float* x_f32, int M, int K, const TensorView* w_f16, float* y_f32);
+
+// Adreno OpenCL FP16xFP16 Fused Swapped SwiGLU for Blocks 46-49 FC1 Overlay (W is Diffusers [up, gate] [2H, K])
+bool tgpu_f16_swiglu_swapped_opencl(const float* x_f32, int M, int K, const TensorView* w_f16, float* y_f32);
+
 } // namespace pih3

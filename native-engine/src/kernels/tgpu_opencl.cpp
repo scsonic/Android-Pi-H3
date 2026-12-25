@@ -180,6 +180,93 @@ __kernel void tgpu_swiglu_epilogue(
     }
     Out[(size_t)m * H + d] = (g / (1.0f + exp(-g))) * u;
 }
+
+// Adreno FP16xFP16 Dense GEMM (4 M-rows x 1 N-col per thread, hardware FP16 mad() + FP32 group accum)
+// Used for pi-H3 DWD Blocks 46-49 Full FP16 Overlays (out_proj, fc2)
+__kernel void tgpu_f16_dense_m4(
+    __global const half4* __restrict__ X,        // [M, K/4]
+    __global const half4* __restrict__ W,        // [N, K/4]
+    __global float*       __restrict__ Y,        // [M, N]
+    const int M, const int N, const int K4) {
+    const int n = get_global_id(0);
+    const int m0 = get_global_id(1) * 4;
+    if (n >= N || m0 >= M) return;
+    const int m1 = min(m0 + 1, M - 1);
+    const int m2 = min(m0 + 2, M - 1);
+    const int m3 = min(m0 + 3, M - 1);
+    __global const half4* wr = W + (size_t)n * K4;
+    __global const half4* xr0 = X + (size_t)m0 * K4;
+    __global const half4* xr1 = X + (size_t)m1 * K4;
+    __global const half4* xr2 = X + (size_t)m2 * K4;
+    __global const half4* xr3 = X + (size_t)m3 * K4;
+
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    for (int kb = 0; kb < K4; kb += 64) {
+        const int ke = min(kb + 64, K4);
+        half4 a0 = (half4)(0.0h), a1 = (half4)(0.0h), a2 = (half4)(0.0h), a3 = (half4)(0.0h);
+        for (int k = kb; k < ke; ++k) {
+            const half4 wv = wr[k];
+            a0 = mad(xr0[k], wv, a0);
+            a1 = mad(xr1[k], wv, a1);
+            a2 = mad(xr2[k], wv, a2);
+            a3 = mad(xr3[k], wv, a3);
+        }
+        s0 += (float)a0.x + (float)a0.y + (float)a0.z + (float)a0.w;
+        s1 += (float)a1.x + (float)a1.y + (float)a1.z + (float)a1.w;
+        s2 += (float)a2.x + (float)a2.y + (float)a2.z + (float)a2.w;
+        s3 += (float)a3.x + (float)a3.y + (float)a3.z + (float)a3.w;
+    }
+    Y[(size_t)m0 * N + n] = s0;
+    if (m0 + 1 < M) Y[(size_t)(m0 + 1) * N + n] = s1;
+    if (m0 + 2 < M) Y[(size_t)(m0 + 2) * N + n] = s2;
+    if (m0 + 3 < M) Y[(size_t)(m0 + 3) * N + n] = s3;
+}
+
+// Adreno FP16xFP16 Fused Swapped SwiGLU for Blocks 46-49 FC1 Overlay (W is [up(0..H-1), gate(H..2H-1)])
+__kernel void tgpu_f16_swiglu_swapped_m4(
+    __global const half4* __restrict__ X,        // [M, K/4]
+    __global const half4* __restrict__ W,        // [2*H, K/4]
+    __global float*       __restrict__ Y,        // [M, H]
+    const int M, const int H, const int K4) {
+    const int h = get_global_id(0);
+    const int m0 = get_global_id(1) * 4;
+    if (h >= H || m0 >= M) return;
+    const int m1 = min(m0 + 1, M - 1);
+    const int m2 = min(m0 + 2, M - 1);
+    const int m3 = min(m0 + 3, M - 1);
+    __global const half4* wu = W + (size_t)h * K4;
+    __global const half4* wg = W + (size_t)(h + H) * K4;
+    __global const half4* xr0 = X + (size_t)m0 * K4;
+    __global const half4* xr1 = X + (size_t)m1 * K4;
+    __global const half4* xr2 = X + (size_t)m2 * K4;
+    __global const half4* xr3 = X + (size_t)m3 * K4;
+
+    float su0 = 0.0f, su1 = 0.0f, su2 = 0.0f, su3 = 0.0f;
+    float sg0 = 0.0f, sg1 = 0.0f, sg2 = 0.0f, sg3 = 0.0f;
+    for (int kb = 0; kb < K4; kb += 64) {
+        const int ke = min(kb + 64, K4);
+        half4 u0 = (half4)(0.0h), u1 = (half4)(0.0h), u2 = (half4)(0.0h), u3 = (half4)(0.0h);
+        half4 g0 = (half4)(0.0h), g1 = (half4)(0.0h), g2 = (half4)(0.0h), g3 = (half4)(0.0h);
+        for (int k = kb; k < ke; ++k) {
+            const half4 wuv = wu[k], wgv = wg[k];
+            const half4 x0 = xr0[k], x1 = xr1[k], x2 = xr2[k], x3 = xr3[k];
+            u0 = mad(x0, wuv, u0); u1 = mad(x1, wuv, u1); u2 = mad(x2, wuv, u2); u3 = mad(x3, wuv, u3);
+            g0 = mad(x0, wgv, g0); g1 = mad(x1, wgv, g1); g2 = mad(x2, wgv, g2); g3 = mad(x3, wgv, g3);
+        }
+        su0 += (float)u0.x + (float)u0.y + (float)u0.z + (float)u0.w;
+        su1 += (float)u1.x + (float)u1.y + (float)u1.z + (float)u1.w;
+        su2 += (float)u2.x + (float)u2.y + (float)u2.z + (float)u2.w;
+        su3 += (float)u3.x + (float)u3.y + (float)u3.z + (float)u3.w;
+        sg0 += (float)g0.x + (float)g0.y + (float)g0.z + (float)g0.w;
+        sg1 += (float)g1.x + (float)g1.y + (float)g1.z + (float)g1.w;
+        sg2 += (float)g2.x + (float)g2.y + (float)g2.z + (float)g2.w;
+        sg3 += (float)g3.x + (float)g3.y + (float)g3.z + (float)g3.w;
+    }
+    Y[(size_t)m0 * H + h] = (sg0 / (1.0f + native_exp(-sg0))) * su0;
+    if (m0 + 1 < M) Y[(size_t)(m0 + 1) * H + h] = (sg1 / (1.0f + native_exp(-sg1))) * su1;
+    if (m0 + 2 < M) Y[(size_t)(m0 + 2) * H + h] = (sg2 / (1.0f + native_exp(-sg2))) * su2;
+    if (m0 + 3 < M) Y[(size_t)(m0 + 3) * H + h] = (sg3 / (1.0f + native_exp(-sg3))) * su3;
+}
 )CL";
 
 struct TgpuClState {
@@ -189,10 +276,12 @@ struct TgpuClState {
     void* k_m4n2 = nullptr;
     void* k_lora_up = nullptr;
     void* k_swiglu = nullptr;
+    void* k_f16_dense = nullptr;
+    void* k_f16_swiglu = nullptr;
 
     bool ensure_ready() {
         std::lock_guard<std::mutex> lk(mu);
-        if (inited) return k_m4n2 != nullptr && k_lora_up != nullptr && k_swiglu != nullptr;
+        if (inited) return k_m4n2 && k_lora_up && k_swiglu && k_f16_dense && k_f16_swiglu;
         inited = true;
         auto& cl = OpenCLRuntime::global();
         if (!cl.available()) return false;
@@ -201,7 +290,9 @@ struct TgpuClState {
         k_m4n2 = cl.create_kernel(prog, "tgpu_w4a16_m4n2");
         k_lora_up = cl.create_kernel(prog, "tgpu_add_lora_up");
         k_swiglu = cl.create_kernel(prog, "tgpu_swiglu_epilogue");
-        return k_m4n2 != nullptr && k_lora_up != nullptr && k_swiglu != nullptr;
+        k_f16_dense = cl.create_kernel(prog, "tgpu_f16_dense_m4");
+        k_f16_swiglu = cl.create_kernel(prog, "tgpu_f16_swiglu_swapped_m4");
+        return k_m4n2 && k_lora_up && k_swiglu && k_f16_dense && k_f16_swiglu;
     }
 };
 
@@ -542,11 +633,105 @@ bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
     return ok;
 }
 
+static void convert_f32_to_f16_tgpu(const float* src, fp16_t* dst, std::size_t n) {
+    const int chunks = std::max(1, ThreadPool::global().num_threads());
+    ThreadPool::global().parallel_for(chunks, [&](int, int c0, int c1) {
+        for (int c = c0; c < c1; ++c) {
+            const std::size_t i0 = (n * static_cast<std::size_t>(c)) / static_cast<std::size_t>(chunks);
+            const std::size_t i1 = (n * static_cast<std::size_t>(c + 1)) / static_cast<std::size_t>(chunks);
+            std::size_t i = i0;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+            __fp16* dp = reinterpret_cast<__fp16*>(dst);
+            for (; i + 8 <= i1; i += 8) {
+                float16x4_t lo = vcvt_f16_f32(vld1q_f32(src + i));
+                float16x4_t hi = vcvt_f16_f32(vld1q_f32(src + i + 4));
+                vst1q_f16(dp + i, vcombine_f16(lo, hi));
+            }
+            for (; i < i1; ++i) dp[i] = static_cast<__fp16>(src[i]);
+#else
+            for (; i < i1; ++i) dst[i] = f32_to_fp16(src[i]);
+#endif
+        }
+    });
+}
+
+bool tgpu_f16_dense_opencl(const float* x_f32, int M, int K, const TensorView* w_f16, float* y_f32) {
+    if (!w_f16 || w_f16->dtype != Dtype::F16 || w_f16->shape.size() != 2 || (K & 3) != 0) return false;
+    auto& st = tgpu_cl_state();
+    if (!st.ensure_ready()) return false;
+    auto& cl = OpenCLRuntime::global();
+
+    const int N = static_cast<int>(w_f16->shape[0]);
+    const int K4 = K >> 2;
+    std::vector<fp16_t> x_f16(static_cast<std::size_t>(M) * K);
+    convert_f32_to_f16_tgpu(x_f32, x_f16.data(), x_f16.size());
+
+    constexpr std::uint64_t kRO_Copy = (1ULL << 2) | (1ULL << 5);
+    constexpr std::uint64_t kWO = (1ULL << 1);
+    void* d_x = cl.alloc_buffer(x_f16.size() * 2, kRO_Copy, x_f16.data());
+    void* d_w = cl.alloc_buffer(w_f16->bytes, kRO_Copy, const_cast<std::uint8_t*>(w_f16->data));
+    void* d_y = cl.alloc_buffer(static_cast<std::size_t>(M) * N * 4, kWO, nullptr);
+    bool ok = (d_x && d_w && d_y);
+    if (ok) {
+        cl.set_kernel_arg(st.k_f16_dense, 0, sizeof(void*), &d_x);
+        cl.set_kernel_arg(st.k_f16_dense, 1, sizeof(void*), &d_w);
+        cl.set_kernel_arg(st.k_f16_dense, 2, sizeof(void*), &d_y);
+        cl.set_kernel_arg(st.k_f16_dense, 3, sizeof(int), &M);
+        cl.set_kernel_arg(st.k_f16_dense, 4, sizeof(int), &N);
+        cl.set_kernel_arg(st.k_f16_dense, 5, sizeof(int), &K4);
+        std::size_t lws[2] = {64, 1};
+        std::size_t gws[2] = {((static_cast<std::size_t>(N) + 63) / 64) * 64, static_cast<std::size_t>((M + 3) / 4)};
+        ok = cl.enqueue_ndrange(st.k_f16_dense, 2, gws, lws);
+        if (ok) ok = cl.read_buffer(d_y, y_f32, static_cast<std::size_t>(M) * N * 4, true);
+    }
+    if (d_x) cl.release_buffer(d_x);
+    if (d_w) cl.release_buffer(d_w);
+    if (d_y) cl.release_buffer(d_y);
+    return ok;
+}
+
+bool tgpu_f16_swiglu_swapped_opencl(const float* x_f32, int M, int K, const TensorView* w_f16, float* y_f32) {
+    if (!w_f16 || w_f16->dtype != Dtype::F16 || w_f16->shape.size() != 2 || (K & 3) != 0) return false;
+    auto& st = tgpu_cl_state();
+    if (!st.ensure_ready()) return false;
+    auto& cl = OpenCLRuntime::global();
+
+    const int H = static_cast<int>(w_f16->shape[0]) / 2;
+    const int K4 = K >> 2;
+    std::vector<fp16_t> x_f16(static_cast<std::size_t>(M) * K);
+    convert_f32_to_f16_tgpu(x_f32, x_f16.data(), x_f16.size());
+
+    constexpr std::uint64_t kRO_Copy = (1ULL << 2) | (1ULL << 5);
+    constexpr std::uint64_t kWO = (1ULL << 1);
+    void* d_x = cl.alloc_buffer(x_f16.size() * 2, kRO_Copy, x_f16.data());
+    void* d_w = cl.alloc_buffer(w_f16->bytes, kRO_Copy, const_cast<std::uint8_t*>(w_f16->data));
+    void* d_y = cl.alloc_buffer(static_cast<std::size_t>(M) * H * 4, kWO, nullptr);
+    bool ok = (d_x && d_w && d_y);
+    if (ok) {
+        cl.set_kernel_arg(st.k_f16_swiglu, 0, sizeof(void*), &d_x);
+        cl.set_kernel_arg(st.k_f16_swiglu, 1, sizeof(void*), &d_w);
+        cl.set_kernel_arg(st.k_f16_swiglu, 2, sizeof(void*), &d_y);
+        cl.set_kernel_arg(st.k_f16_swiglu, 3, sizeof(int), &M);
+        cl.set_kernel_arg(st.k_f16_swiglu, 4, sizeof(int), &H);
+        cl.set_kernel_arg(st.k_f16_swiglu, 5, sizeof(int), &K4);
+        std::size_t lws[2] = {64, 1};
+        std::size_t gws[2] = {((static_cast<std::size_t>(H) + 63) / 64) * 64, static_cast<std::size_t>((M + 3) / 4)};
+        ok = cl.enqueue_ndrange(st.k_f16_swiglu, 2, gws, lws);
+        if (ok) ok = cl.read_buffer(d_y, y_f32, static_cast<std::size_t>(M) * H * 4, true);
+    }
+    if (d_x) cl.release_buffer(d_x);
+    if (d_w) cl.release_buffer(d_w);
+    if (d_y) cl.release_buffer(d_y);
+    return ok;
+}
+
 #else
 TgpuLinearGpuHandle::TgpuLinearGpuHandle(const std::uint8_t*, const TgpuLinearDesc&, const TensorView*) {}
 TgpuLinearGpuHandle::~TgpuLinearGpuHandle() {}
 bool tgpu_w4a16_gemm_opencl(const float*, int, const std::uint8_t*, const TgpuLinearDesc&, float*, const TgpuLinearGpuHandle*) { return false; }
 bool tgpu_w4a16_swiglu_opencl(const float*, int, const std::uint8_t*, const TgpuLinearDesc&, float*, const TensorView*, const TensorView*, const TgpuLinearGpuHandle*) { return false; }
+bool tgpu_f16_dense_opencl(const float*, int, int, const TensorView*, float*) { return false; }
+bool tgpu_f16_swiglu_swapped_opencl(const float*, int, int, const TensorView*, float*) { return false; }
 #endif
 
 } // namespace pih3

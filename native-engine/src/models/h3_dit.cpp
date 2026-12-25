@@ -249,8 +249,10 @@ const TensorView* H3StreamingDiT::find_adapter_tensor(const std::string& name) c
 }
 
 H3StreamingDiT::H3StreamingDiT(const std::string& safetensors_path, const std::string& adapter_path) {
-    if (safetensors_path.size() >= 5 &&
-        safetensors_path.compare(safetensors_path.size() - 5, 5, ".tgpu") == 0) {
+    const bool is_tgpu_ext = (safetensors_path.size() >= 5 &&
+        (safetensors_path.compare(safetensors_path.size() - 5, 5, ".asft") == 0 ||
+         safetensors_path.compare(safetensors_path.size() - 5, 5, ".tgpu") == 0));
+    if (is_tgpu_ext) {
         tgpu_ = std::make_unique<TgpuFile>(safetensors_path);
         is_ref2va_ = tgpu_->is_ref2va();
     } else {

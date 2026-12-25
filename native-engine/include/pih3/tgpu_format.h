@@ -11,7 +11,9 @@
 
 namespace pih3 {
 
-inline constexpr std::uint64_t kTgpuMagic = 0x3230303055504754ULL; // "TGPU0002" LE
+// ASFT (Android SafeTensors) v2 magic ("ASFT0002" LE) with full backward compatibility for legacy "TGPU0002"
+inline constexpr std::uint64_t kAsftMagic = 0x3230303054465341ULL; // "ASFT0002" LE
+inline constexpr std::uint64_t kTgpuMagic = 0x3230303055504754ULL; // "TGPU0002" LE (legacy alias)
 inline constexpr std::uint32_t kTgpuVersion = 2;
 inline constexpr std::uint64_t kTgpuPageAlign = 4096;
 

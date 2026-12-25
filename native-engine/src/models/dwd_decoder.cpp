@@ -89,8 +89,10 @@ const TensorView* SolH3DwdDecoder::find_opt(const std::string& name) const {
 }
 
 SolH3DwdDecoder::SolH3DwdDecoder(const std::string& model_or_dwd_path) {
-    if (model_or_dwd_path.size() >= 5 &&
-        model_or_dwd_path.compare(model_or_dwd_path.size() - 5, 5, ".tgpu") == 0) {
+    const bool is_asft_ext = (model_or_dwd_path.size() >= 5 &&
+        (model_or_dwd_path.compare(model_or_dwd_path.size() - 5, 5, ".asft") == 0 ||
+         model_or_dwd_path.compare(model_or_dwd_path.size() - 5, 5, ".tgpu") == 0));
+    if (is_asft_ext) {
         tgpu_ = std::make_unique<TgpuFile>(model_or_dwd_path);
     } else {
         st_ = std::make_unique<SafetensorsFile>(model_or_dwd_path);

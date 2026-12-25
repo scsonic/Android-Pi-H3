@@ -20,7 +20,7 @@ TgpuFile::TgpuFile(const std::string& path) : map_(path) {
         throw std::runtime_error("TgpuFile: file too small: " + path);
     }
     std::memcpy(&hdr_, map_.data(), sizeof(TgpuHeader));
-    if (hdr_.magic != kTgpuMagic || hdr_.version != kTgpuVersion) {
+    if ((hdr_.magic != kAsftMagic && hdr_.magic != kTgpuMagic) || hdr_.version != kTgpuVersion) {
         throw std::runtime_error("TgpuFile: invalid magic/version in " + path);
     }
     const auto* toc = reinterpret_cast<const TgpuTensorEntry*>(map_.data() + hdr_.toc_offset);

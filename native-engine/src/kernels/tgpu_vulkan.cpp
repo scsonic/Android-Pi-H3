@@ -38,9 +38,12 @@ struct VkUmaBuf {
     VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkDeviceSize size = 0;
+    VkDeviceSize cap = 0;
+    void* mapped = nullptr;
 
     bool create(VkDevice dev, const VkPhysicalDeviceMemoryProperties& mp, VkDeviceSize sz) {
         size = sz;
+        cap = sz;
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = sz;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -54,28 +57,35 @@ struct VkUmaBuf {
             mp, mr.memoryTypeBits,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
         if (vkAllocateMemory(dev, &mai, nullptr, &mem) != VK_SUCCESS) return false;
-        return vkBindBufferMemory(dev, buf, mem, 0) == VK_SUCCESS;
+        if (vkBindBufferMemory(dev, buf, mem, 0) != VK_SUCCESS) return false;
+        return vkMapMemory(dev, mem, 0, sz, 0, &mapped) == VK_SUCCESS;
     }
 
-    void upload(VkDevice dev, const void* src, VkDeviceSize sz) {
-        void* p = nullptr;
-        vkMapMemory(dev, mem, 0, sz, 0, &p);
-        std::memcpy(p, src, sz);
-        vkUnmapMemory(dev, mem);
+    bool ensure_size(VkDevice dev, const VkPhysicalDeviceMemoryProperties& mp, VkDeviceSize sz) {
+        if (sz <= cap && buf != VK_NULL_HANDLE && mapped != nullptr) {
+            size = sz;
+            return true;
+        }
+        destroy(dev);
+        return create(dev, mp, sz);
     }
 
-    void download(VkDevice dev, void* dst, VkDeviceSize sz) {
-        void* p = nullptr;
-        vkMapMemory(dev, mem, 0, sz, 0, &p);
-        std::memcpy(dst, p, sz);
-        vkUnmapMemory(dev, mem);
+    void upload(VkDevice, const void* src, VkDeviceSize sz) {
+        if (mapped && sz > 0) std::memcpy(mapped, src, sz);
+    }
+
+    void download(VkDevice, void* dst, VkDeviceSize sz) {
+        if (mapped && sz > 0) std::memcpy(dst, mapped, sz);
     }
 
     void destroy(VkDevice dev) {
+        if (mapped && mem) { vkUnmapMemory(dev, mem); mapped = nullptr; }
         if (buf) vkDestroyBuffer(dev, buf, nullptr);
         if (mem) vkFreeMemory(dev, mem, nullptr);
         buf = VK_NULL_HANDLE;
         mem = VK_NULL_HANDLE;
+        size = 0;
+        cap = 0;
     }
 };
 
@@ -99,6 +109,13 @@ struct TgpuVkRuntime {
     VkDescriptorSet ds = VK_NULL_HANDLE;
     VkCommandPool cmdp = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+
+    // Persistent DMA-BUF pools (eliminates 4.6-10s kernel CMA/ION compaction stalls!)
+    std::mutex pool_mu;
+    VkUmaBuf w_bq[2];
+    VkUmaBuf w_bws[2];
+    bool w_in_use[2] = {false, false};
+    VkUmaBuf act_bx, act_bxs, act_by;
 
     bool ensure_ready() {
         std::lock_guard<std::mutex> lk(mu);
@@ -332,6 +349,33 @@ bool tgpu_vulkan_available() noexcept {
 TgpuVkLinearHandle::TgpuVkLinearHandle(const std::uint8_t* layer_blob, const TgpuLinearDesc& desc) {
     auto& rt = vk_rt();
     if (!rt.ensure_ready()) return;
+    int slot = -1;
+    {
+        std::lock_guard<std::mutex> lk(rt.pool_mu);
+        for (int i = 0; i < 2; ++i) {
+            if (!rt.w_in_use[i]) { rt.w_in_use[i] = true; slot = i; break; }
+        }
+    }
+    if (slot >= 0) {
+        // Zero-alloc persistent DMA-BUF pool!
+        if (!rt.w_bq[slot].ensure_size(rt.dev, rt.mp, desc.q_packed_bytes) ||
+            !rt.w_bws[slot].ensure_size(rt.dev, rt.mp, desc.w_scale_bytes)) {
+            std::lock_guard<std::mutex> lk(rt.pool_mu);
+            rt.w_in_use[slot] = false;
+            return;
+        }
+        rt.w_bq[slot].upload(rt.dev, layer_blob + desc.q_packed_off, desc.q_packed_bytes);
+        rt.w_bws[slot].upload(rt.dev, layer_blob + desc.w_scale_off, desc.w_scale_bytes);
+        bq_buf = rt.w_bq[slot].buf;
+        bq_mem = reinterpret_cast<void*>(static_cast<uintptr_t>(slot + 1)); // tag pooled slot
+        bq_size = desc.q_packed_bytes;
+        bws_buf = rt.w_bws[slot].buf;
+        bws_mem = nullptr;
+        bws_size = desc.w_scale_bytes;
+        valid = true;
+        return;
+    }
+    // Fallback if >2 simultaneous handles
     VkUmaBuf bq, bws;
     if (!bq.create(rt.dev, rt.mp, desc.q_packed_bytes) ||
         !bws.create(rt.dev, rt.mp, desc.w_scale_bytes)) {
@@ -349,6 +393,12 @@ TgpuVkLinearHandle::TgpuVkLinearHandle(const std::uint8_t* layer_blob, const Tgp
 TgpuVkLinearHandle::~TgpuVkLinearHandle() {
     auto& rt = vk_rt();
     if (!rt.dev) return;
+    uintptr_t tag = reinterpret_cast<uintptr_t>(bq_mem);
+    if (tag == 1 || tag == 2) {
+        std::lock_guard<std::mutex> lk(rt.pool_mu);
+        rt.w_in_use[tag - 1] = false;
+        return;
+    }
     if (bq_buf) vkDestroyBuffer(rt.dev, static_cast<VkBuffer>(bq_buf), nullptr);
     if (bq_mem) vkFreeMemory(rt.dev, static_cast<VkDeviceMemory>(bq_mem), nullptr);
     if (bws_buf) vkDestroyBuffer(rt.dev, static_cast<VkBuffer>(bws_buf), nullptr);
@@ -372,19 +422,23 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
     static bool s_sched_inited = false;
     if (!s_sched_inited) {
         s_sched_inited = true;
+        auto& qnn = QnnHtpRuntime::global();
         TriGemmScheduler::global().set_capabilities(
-            QnnHtpRuntime::global().available(), true, ThreadPool::global().num_threads());
+            qnn.available(), true, ThreadPool::global().num_threads());
+        std::printf("[TriEngine] %s | %s\n", qnn.info().c_str(), TriGemmScheduler::global().summary().c_str());
     }
     const LinearShapeId shape_id = (K >= 14336) ? LinearShapeId::Fc2
                                  : (N >= 28672) ? LinearShapeId::Fc1
                                  : (K >= 7168)  ? LinearShapeId::OutProj
                                                 : LinearShapeId::Qkv;
     const TriSplit split = TriGemmScheduler::global().plan(shape_id, M);
+    const int m_npu = split.m_npu;
     const int m_gpu = split.m_gpu;
-    const int m_cpu = M - m_gpu; // When NPU is active, split.m_npu will be dispatched to QnnHtpRuntime!
+    const int m_cpu = split.m_cpu;
+    const int m_cpu_start = m_npu + m_gpu;
 
     // 1. Unified single-pass SmoothQuant + SVDQuant lora_down + 256-pt Hadamard + INT8 quantization
-    //    Produces BOTH Vulkan uvec2[m_gpu, K/8] AND ARM64 SDOT xe/xo[m_cpu, K/2] in ONE pass!
+    //    Produces Hexagon NPU a_u8[m_npu, K], Vulkan uvec2[m_gpu, K/8], AND ARM64 SDOT xe/xo[m_cpu, K/2] in ONE pass!
     const auto* sm = reinterpret_cast<const fp16_t*>(layer_blob + desc.smooth_scale_off);
     std::vector<float> inv_sm(static_cast<std::size_t>(K));
     for (int k = 0; k < K; ++k) {
@@ -392,6 +446,8 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
         inv_sm[k] = (std::fabs(s) > 1e-8f) ? (1.0f / s) : 1.0f;
     }
 
+    std::vector<uint8_t> a_npu_u8(static_cast<std::size_t>(std::max(1, m_npu)) * K, 128);
+    std::vector<float> a_npu_scales(static_cast<std::size_t>(std::max(1, m_npu)), 1.0f);
     std::vector<uint32_t> x_vk_packed(static_cast<std::size_t>(std::max(1, m_gpu)) * (K / 4), 0);
     std::vector<int8_t> xe_cpu(static_cast<std::size_t>(std::max(1, m_cpu)) * (K / 2), 0);
     std::vector<int8_t> xo_cpu(static_cast<std::size_t>(std::max(1, m_cpu)) * (K / 2), 0);
@@ -413,8 +469,33 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
                 }
             }
 
-            const bool is_gpu = (m < m_gpu);
-            const int r_cpu = m - m_gpu;
+            if (m < m_npu) {
+                // Hexagon V73 NPU row: WHT per-256 group, then per-row U8 quantization (zp=128)
+                float row_amax = 1e-8f;
+                for (int g = 0; g < G; ++g) {
+                    float* grp = row_buf.data() + g * 256;
+                    walsh_hadamard_inplace(grp, 256);
+#if defined(__aarch64__)
+                    float32x4_t vm = vdupq_n_f32(0.0f);
+                    for (int k = 0; k < 256; k += 4) vm = vmaxq_f32(vm, vabsq_f32(vld1q_f32(grp + k)));
+                    row_amax = std::max(row_amax, vmaxvq_f32(vm));
+#else
+                    for (int k = 0; k < 256; ++k) row_amax = std::max(row_amax, std::fabs(grp[k]));
+#endif
+                }
+                a_npu_scales[m] = row_amax;
+                const float inv = 127.0f / row_amax;
+                uint8_t* dst = a_npu_u8.data() + static_cast<std::size_t>(m) * K;
+                for (int k = 0; k < K; ++k) {
+                    int q = static_cast<int>(std::lrintf(row_buf[k] * inv)) + 128;
+                    dst[k] = static_cast<uint8_t>(std::clamp(q, 1, 255));
+                }
+                continue;
+            }
+
+            const bool is_gpu = (m < m_cpu_start);
+            const int r_gpu = m - m_npu;
+            const int r_cpu = m - m_cpu_start;
             for (int g = 0; g < G; ++g) {
                 float* grp = row_buf.data() + g * 256;
                 walsh_hadamard_inplace(grp, 256);
@@ -432,7 +513,7 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
                 int sum_i8 = 0;
 
                 if (is_gpu) {
-                    uint32_t* dst = x_vk_packed.data() + (static_cast<std::size_t>(m) * k8_stride + g * 32) * 2;
+                    uint32_t* dst = x_vk_packed.data() + (static_cast<std::size_t>(r_gpu) * k8_stride + g * 32) * 2;
                     for (int k = 0; k < 256; k += 8) {
                         uint32_t we = 0, wo = 0;
                         for (int i = 0; i < 4; ++i) {
@@ -463,45 +544,70 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
         }
     });
 
-    // 2. Prepare Vulkan UMA buffers (reuse hoisted weights if preloaded!)
+    // 2. Prepare Vulkan UMA buffers + prewarm NPU N-tiled weight cache (0ms cache hit after chunk 0!)
+    const uint8_t* qp_ptr = layer_blob + desc.q_packed_off;
+    const fp16_t* ws_ptr = reinterpret_cast<const fp16_t*>(layer_blob + desc.w_scale_off);
+    double prewarm_ms = 0.0;
+    if (m_npu > 0) {
+        auto tp0 = std::chrono::steady_clock::now();
+        QnnHtpRuntime::global().prewarm_weights(shape_id, qp_ptr, ws_ptr, N, K);
+        prewarm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp0).count();
+    }
+
     const bool use_pre = (preloaded && preloaded->valid);
-    VkUmaBuf bx, bxs, bq_tmp, bws_tmp, by;
+    VkUmaBuf bq_tmp, bws_tmp;
     bool ok = true;
+    const VkDeviceSize bx_sz = static_cast<VkDeviceSize>(m_gpu) * (K / 4) * 4;
+    const VkDeviceSize bxs_sz = static_cast<VkDeviceSize>(m_gpu) * G * 2 * 4;
+    const VkDeviceSize by_sz = static_cast<VkDeviceSize>(m_gpu) * N * 4;
     if (m_gpu > 0) {
-        ok &= bx.create(rt.dev, rt.mp, static_cast<VkDeviceSize>(m_gpu) * (K / 4) * 4);
-        ok &= bxs.create(rt.dev, rt.mp, static_cast<VkDeviceSize>(m_gpu) * G * 2 * 4);
-        ok &= by.create(rt.dev, rt.mp, static_cast<VkDeviceSize>(m_gpu) * N * 4);
+        std::lock_guard<std::mutex> lk(rt.mu);
+        ok &= rt.act_bx.ensure_size(rt.dev, rt.mp, bx_sz);
+        ok &= rt.act_bxs.ensure_size(rt.dev, rt.mp, bxs_sz);
+        ok &= rt.act_by.ensure_size(rt.dev, rt.mp, by_sz);
         if (!use_pre) {
             ok &= bq_tmp.create(rt.dev, rt.mp, desc.q_packed_bytes);
             ok &= bws_tmp.create(rt.dev, rt.mp, desc.w_scale_bytes);
             if (ok) {
-                bq_tmp.upload(rt.dev, layer_blob + desc.q_packed_off, desc.q_packed_bytes);
-                bws_tmp.upload(rt.dev, layer_blob + desc.w_scale_off, desc.w_scale_bytes);
+                bq_tmp.upload(rt.dev, qp_ptr, desc.q_packed_bytes);
+                bws_tmp.upload(rt.dev, ws_ptr, desc.w_scale_bytes);
             }
         }
         if (ok) {
-            bx.upload(rt.dev, x_vk_packed.data(), static_cast<VkDeviceSize>(m_gpu) * (K / 4) * 4);
-            bxs.upload(rt.dev, x_stat.data(), static_cast<VkDeviceSize>(m_gpu) * G * 2 * 4);
+            rt.act_bx.upload(rt.dev, x_vk_packed.data(), bx_sz);
+            rt.act_bxs.upload(rt.dev, x_stat.data() + static_cast<std::size_t>(m_npu) * G * 2, bxs_sz);
         }
     }
 
     if (!ok) {
-        bx.destroy(rt.dev); bxs.destroy(rt.dev); by.destroy(rt.dev);
         bq_tmp.destroy(rt.dev); bws_tmp.destroy(rt.dev);
         return false;
     }
 
-    // 3. CONCURRENT EXECUTION: Vulkan 1.3 W4A8 (dp4a) on rows [0, m_gpu) + ARM64 SDOT on rows [m_gpu, M)!
-    const uint8_t* qp_ptr = layer_blob + desc.q_packed_off;
-    const fp16_t* ws_ptr = reinterpret_cast<const fp16_t*>(layer_blob + desc.w_scale_off);
-    double gpu_ms = 0.0, cpu_ms = 0.0;
+    // 3. TRUE 3-WAY CONCURRENT EXECUTION:
+    //    - Hexagon V73 NPU (QNN HTP HMX) on rows [0, m_npu)
+    //    - Adreno 740 Vulkan 1.3 W4A8 (dp4a) on rows [m_npu, m_npu + m_gpu)
+    //    - ARM64 CPU SDOT/i8mm on rows [m_npu + m_gpu, M)
+    double npu_ms = 0.0, gpu_ms = 0.0, cpu_ms = 0.0;
+    bool npu_ok = true;
+
+    std::thread npu_thr;
+    if (m_npu > 0) {
+        npu_thr = std::thread([&] {
+            auto tn0 = std::chrono::steady_clock::now();
+            npu_ok = QnnHtpRuntime::global().run_u8_rows(
+                shape_id, a_npu_u8.data(), a_npu_scales.data(), m_npu,
+                qp_ptr, ws_ptr, N, K, y_f32);
+            npu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tn0).count();
+        });
+    }
 
     std::thread cpu_thr;
     if (m_cpu > 0) {
         cpu_thr = std::thread([&] {
             auto tc0 = std::chrono::steady_clock::now();
             cpu_sdot_tgpu_w4a8_rows(xe_cpu.data(), xo_cpu.data(), x_stat.data(),
-                                    m_gpu, M, N, K, qp_ptr, ws_ptr, y_f32);
+                                    m_cpu_start, M, N, K, qp_ptr, ws_ptr, y_f32);
             cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
         });
     }
@@ -510,13 +616,13 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
         auto tg0 = std::chrono::steady_clock::now();
         std::lock_guard<std::mutex> lk(rt.mu);
         VkDescriptorBufferInfo dbis[5] = {
-            {bx.buf, 0, bx.size},
-            {bxs.buf, 0, bxs.size},
+            {rt.act_bx.buf, 0, bx_sz},
+            {rt.act_bxs.buf, 0, bxs_sz},
             {use_pre ? static_cast<VkBuffer>(preloaded->bq_buf) : bq_tmp.buf, 0,
              use_pre ? static_cast<VkDeviceSize>(preloaded->bq_size) : bq_tmp.size},
             {use_pre ? static_cast<VkBuffer>(preloaded->bws_buf) : bws_tmp.buf, 0,
              use_pre ? static_cast<VkDeviceSize>(preloaded->bws_size) : bws_tmp.size},
-            {by.buf, 0, by.size}
+            {rt.act_by.buf, 0, by_sz}
         };
         VkWriteDescriptorSet wds[5]{};
         for (uint32_t i = 0; i < 5; ++i) {
@@ -545,16 +651,18 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
         vkQueueSubmit(rt.queue, 1, &si, VK_NULL_HANDLE);
         vkQueueWaitIdle(rt.queue);
 
-        by.download(rt.dev, y_f32, static_cast<VkDeviceSize>(m_gpu) * N * 4);
+        rt.act_by.download(rt.dev, y_f32 + static_cast<std::size_t>(m_npu) * N, by_sz);
         gpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tg0).count();
     }
 
+    if (npu_thr.joinable()) npu_thr.join();
     if (cpu_thr.joinable()) cpu_thr.join();
-    TriGemmScheduler::global().record_timing(shape_id, split, 0.0, gpu_ms, cpu_ms);
+    TriGemmScheduler::global().record_timing(shape_id, split, npu_ok ? npu_ms : 0.0, gpu_ms, cpu_ms);
+    if (std::getenv("PIH3_TRACE_TRI")) {
+        std::printf("  [tri] shape=%d M=%d (%d/%d/%d) npu_ok=%d prewarm=%.1fms npu=%.1fms gpu=%.1fms cpu=%.1fms\n",
+                    static_cast<int>(shape_id), M, m_npu, m_gpu, m_cpu, npu_ok ? 1 : 0, prewarm_ms, npu_ms, gpu_ms, cpu_ms);
+    }
 
-    bx.destroy(rt.dev);
-    bxs.destroy(rt.dev);
-    by.destroy(rt.dev);
     if (!use_pre) {
         bq_tmp.destroy(rt.dev);
         bws_tmp.destroy(rt.dev);

@@ -64,26 +64,41 @@ private:
     std::array<ShapeState, static_cast<int>(LinearShapeId::Count)> states_;
 };
 
-// Dynamic dlopen runtime probe & execution interface for Qualcomm Hexagon NPU (QNN HTP V73).
-// Returns false safely on non-Qualcomm devices or when libQnnHtpV73Skel.so is not configured.
+// Dynamic dlopen runtime & Hexagon V73 HMX execution engine for Qualcomm QNN HTP.
+// Returns available() == false safely on non-Qualcomm devices, when PIH3_DISABLE_NPU=1,
+// or when libQnnHtp.so / QNN headers are absent (TriGemmScheduler cleanly sets r_npu = 0).
 class QnnHtpRuntime {
 public:
+    static constexpr int kTileM = 512;
+
     static QnnHtpRuntime& global();
 
     bool available() const noexcept { return ready_; }
     const std::string& info() const noexcept { return info_; }
 
-    // Execute W4A8 MatMul tile on Hexagon NPU (returns false if NPU tile graph is not loaded yet)
-    bool run_w4a8_rows(LinearShapeId shape,
-                       const std::int8_t* x_i8, const float* x_scale, int m_rows,
-                       const std::uint8_t* q_packed, const std::uint16_t* w_scale_f16,
-                       int N, int K, float* y_out);
+    // Pre-unpack .tgpu W4 weights into N-tiled U8 cache (0ms cache hit on subsequent chunks).
+    // Call before spawning concurrent CPU threads to avoid ThreadPool contention.
+    void prewarm_weights(LinearShapeId shape,
+                         const std::uint8_t* q_packed, const std::uint16_t* w_scale_f16,
+                         int N, int K);
+
+    // Execute m_rows (multiple of kTileM=512) of W4A8 GEMM on Qualcomm Hexagon V73 HMX:
+    //   a_u8:        [m_rows, K] per-row quantized activations (offset-binary +128)
+    //   a_scales:    [m_rows]    per-row activation scale (amax)
+    //   q_packed:    .tgpu v2 uint4[K/32, N] offset-binary +8 weights (cached & unpacked per-linear)
+    //   w_scale_f16: .tgpu v2 half[K/256, N] per-group scales
+    //   y_out:       [m_rows, N] FP32 output (base GEMM; caller adds SVDQuant LoRA epilogue)
+    bool run_u8_rows(LinearShapeId shape,
+                     const std::uint8_t* a_u8, const float* a_scales, int m_rows,
+                     const std::uint8_t* q_packed, const std::uint16_t* w_scale_f16,
+                     int N, int K, float* y_out);
 
 private:
     QnnHtpRuntime();
     ~QnnHtpRuntime();
 
-    void* lib_htp_ = nullptr;
+    struct Impl;
+    Impl* impl_ = nullptr;
     bool ready_ = false;
     std::string info_;
 };

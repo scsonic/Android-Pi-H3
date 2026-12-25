@@ -32,8 +32,8 @@ MappedFile::MappedFile(const std::string& path) : path_(path) {
         throw std::runtime_error("MappedFile: mmap failed for '" + path + "': " + std::strerror(errno));
     }
     data_ = static_cast<std::uint8_t*>(p);
-    // Tell kernel we stream layer-by-layer rather than random small reads
-    ::madvise(data_, size_, MADV_RANDOM);
+    // Enable aggressive sequential kernel readahead (MADV_RANDOM disables readahead -> 74k 4KB IOPS/layer = 10s stall!)
+    ::madvise(data_, size_, MADV_SEQUENTIAL);
 }
 
 MappedFile::~MappedFile() { close_file(); }

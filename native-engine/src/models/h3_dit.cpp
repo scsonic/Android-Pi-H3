@@ -1078,6 +1078,8 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 }
 
                 // 2a. AdaLN Norm1 + Chunked QKV Projection (Hybrid Vulkan 1.3 W4A8 + ARM64 SDOT or OpenCL W4A16!)
+                const bool trace_tri = (std::getenv("PIH3_TRACE_TRI") != nullptr);
+                auto t_prof0 = std::chrono::steady_clock::now();
                 const bool use_vk_hyb = (tgpu_ && cfg.backend == ComputeBackend::HybridHetero && tgpu_vulkan_available());
                 apply_modality_adaln_norm(hidden_fp32.data(), norm_buf.data(), total_tokens, kH3Hidden, norm1_w, row_mod, adaln_4x6xD, 0);
                 {
@@ -1120,6 +1122,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 }
 
                 // 2b. QK RMSNorm + 3D MMRoPE + Heterogeneous 75% GPU / 25% CPU Parallel Attention!
+                auto t_prof1 = std::chrono::steady_clock::now();
                 apply_qk_norm_and_rope(Q.data(), kH3Heads, total_tokens, kH3HeadDim, blk.q_norm, cos96, sin96);
                 apply_qk_norm_and_rope(K.data(), kH3Heads, total_tokens, kH3HeadDim, blk.k_norm, cos96, sin96);
 
@@ -1149,6 +1152,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 }
 
                 // 2c. Chunked OutProj + Gated MSA Residual (upload OutProj weights ONCE per layer!)
+                auto t_prof2 = std::chrono::steady_clock::now();
                 {
                     std::unique_ptr<TgpuVkLinearHandle> out_vk;
                     std::unique_ptr<TgpuLinearGpuHandle> out_gpu;
@@ -1194,6 +1198,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 }
 
                 // 2d. AdaLN Norm2 + Chunked Fused Dual-SwiGLU + FC2 (upload FC1 & FC2 weights ONCE per layer!)
+                auto t_prof_out_end = std::chrono::steady_clock::now();
                 apply_modality_adaln_norm(hidden_fp32.data(), norm_buf.data(), total_tokens, kH3Hidden, norm2_w, row_mod, adaln_4x6xD, 3);
                 {
                     std::unique_ptr<TgpuVkLinearHandle> fc1_vk, fc2_vk;
@@ -1206,6 +1211,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                         fc2_vk = std::make_unique<TgpuVkLinearHandle>(tgpu_->layer_blob(layer), tgpu_->header().fc2);
                     else if (tgpu_ && !blk.fc2_overlay)
                         fc2_gpu = std::make_unique<TgpuLinearGpuHandle>(tgpu_->layer_blob(layer), tgpu_->header().fc2);
+                    auto t_prof_ffn_alloc = std::chrono::steady_clock::now();
                     for (int off = 0; off < total_tokens; off += cfg.ffn_chunk) {
                         const int len = std::min(cfg.ffn_chunk, total_tokens - off);
                         if (blk.fc1_overlay) {
@@ -1246,8 +1252,14 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                             }
                         }
                     }
+                    if (trace_tri) {
+                        auto t_prof_ffn_end = std::chrono::steady_clock::now();
+                        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+                        std::printf("  [layer %d] qkv=%.0fms attn=%.0fms out=%.0fms ffn_alloc=%.0fms ffn_run=%.0fms\n",
+                                    layer, ms(t_prof0, t_prof1), ms(t_prof1, t_prof2), ms(t_prof2, t_prof_out_end),
+                                    ms(t_prof_out_end, t_prof_ffn_alloc), ms(t_prof_ffn_alloc, t_prof_ffn_end));
+                    }
                 }
-
                 ring.release(layer);
                 auto tl1 = std::chrono::steady_clock::now();
                 double l_ms = std::chrono::duration<double, std::milli>(tl1 - tl0).count();

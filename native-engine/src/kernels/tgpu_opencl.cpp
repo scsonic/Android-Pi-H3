@@ -291,9 +291,54 @@ void prepare_tgpu_inputs(const float* x_f32, int M,
 
 } // namespace
 
+TgpuLinearGpuHandle::TgpuLinearGpuHandle(const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
+                                         const TensorView* adapter_lora_b) {
+    auto& cl = OpenCLRuntime::global();
+    if (!cl.available()) return;
+    constexpr std::uint64_t kRO_Copy = (1ULL << 2) | (1ULL << 5);
+    const int N = static_cast<int>(desc.N);
+    const int R = static_cast<int>(desc.svd_rank);
+    d_q = cl.alloc_buffer(desc.q_packed_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.q_packed_off));
+    d_s = cl.alloc_buffer(desc.w_scale_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.w_scale_off));
+    fp16_t dummy_h = 0;
+    d_lu = (R > 0) ? cl.alloc_buffer(static_cast<std::size_t>(R) * N * 2, kRO_Copy,
+                                     const_cast<std::uint8_t*>(layer_blob + desc.lora_up_off))
+                   : cl.alloc_buffer(2, kRO_Copy, &dummy_h);
+    if (adapter_lora_b && adapter_lora_b->shape.size() == 2) {
+        Ra = static_cast<int>(adapter_lora_b->shape[1]);
+        if (adapter_lora_b->dtype == Dtype::F16) {
+            d_ab = cl.alloc_buffer(static_cast<std::size_t>(N) * Ra * 2, kRO_Copy,
+                                   const_cast<std::uint8_t*>(adapter_lora_b->data));
+        } else {
+            const std::size_t cnt = static_cast<std::size_t>(N) * Ra;
+            std::vector<fp16_t> tmp(cnt);
+            if (adapter_lora_b->dtype == Dtype::BF16) {
+                const auto* bp = reinterpret_cast<const bf16_t*>(adapter_lora_b->data);
+                for (std::size_t i = 0; i < cnt; ++i) tmp[i] = f32_to_fp16(bf16_to_f32(bp[i]));
+            } else {
+                const auto* bp = reinterpret_cast<const float*>(adapter_lora_b->data);
+                for (std::size_t i = 0; i < cnt; ++i) tmp[i] = f32_to_fp16(bp[i]);
+            }
+            d_ab = cl.alloc_buffer(cnt * 2, kRO_Copy, tmp.data());
+        }
+    } else {
+        d_ab = cl.alloc_buffer(2, kRO_Copy, &dummy_h);
+    }
+    valid = (d_q != nullptr && d_s != nullptr && d_lu != nullptr && d_ab != nullptr);
+}
+
+TgpuLinearGpuHandle::~TgpuLinearGpuHandle() {
+    auto& cl = OpenCLRuntime::global();
+    if (d_q) cl.release_buffer(d_q);
+    if (d_s) cl.release_buffer(d_s);
+    if (d_lu) cl.release_buffer(d_lu);
+    if (d_ab) cl.release_buffer(d_ab);
+}
+
 bool tgpu_w4a16_gemm_opencl(const float* x_f32, int M,
                             const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
-                            float* y_f32) {
+                            float* y_f32,
+                            const TgpuLinearGpuHandle* preloaded) {
     auto& st = tgpu_cl_state();
     if (!st.ensure_ready()) return false;
     auto& cl = OpenCLRuntime::global();
@@ -307,18 +352,17 @@ bool tgpu_w4a16_gemm_opencl(const float* x_f32, int M,
     std::vector<float> lora_act;
     prepare_tgpu_inputs(x_f32, M, layer_blob, desc, x_f16, lora_act);
 
-    // 2. Run Coalesced SoA W4A16 GEMM on Adreno 740 GPU (440+ GFLOPS!)
-    // CRITICAL on Adreno OpenCL: CL_MEM_COPY_HOST_PTR allocates GPU-cached device memory (440 GFLOPS),
-    // whereas CL_MEM_USE_HOST_PTR on mmap() falls back to uncached coherent memory (~110 GFLOPS, 4x slower!).
+    // 2. Run Coalesced SoA W4A16 GEMM on Adreno 740 GPU (reusing preloaded GPU weights if provided!)
     constexpr std::uint64_t kRO_Copy = (1ULL << 2) | (1ULL << 5); // CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR
     constexpr std::uint64_t kRW = (1ULL << 0);                    // CL_MEM_READ_WRITE
+    const bool use_pre = (preloaded && preloaded->valid);
     void* d_x = cl.alloc_buffer(x_f16.size() * 2, kRO_Copy, x_f16.data());
-    void* d_q = cl.alloc_buffer(desc.q_packed_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.q_packed_off));
-    void* d_s = cl.alloc_buffer(desc.w_scale_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.w_scale_off));
+    void* d_q = use_pre ? preloaded->d_q : cl.alloc_buffer(desc.q_packed_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.q_packed_off));
+    void* d_s = use_pre ? preloaded->d_s : cl.alloc_buffer(desc.w_scale_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.w_scale_off));
     void* d_y = cl.alloc_buffer(static_cast<std::size_t>(M) * N * 4, kRW, nullptr);
     void* d_la = (R > 0) ? cl.alloc_buffer(lora_act.size() * 4, kRO_Copy, lora_act.data()) : nullptr;
-    void* d_lu = (R > 0) ? cl.alloc_buffer(static_cast<std::size_t>(R) * N * 2, kRO_Copy,
-                                           const_cast<std::uint8_t*>(layer_blob + desc.lora_up_off)) : nullptr;
+    void* d_lu = (R > 0) ? (use_pre ? preloaded->d_lu : cl.alloc_buffer(static_cast<std::size_t>(R) * N * 2, kRO_Copy,
+                                           const_cast<std::uint8_t*>(layer_blob + desc.lora_up_off))) : nullptr;
 
     bool ok = (d_x && d_q && d_s && d_y && (R == 0 || (d_la && d_lu)));
     if (ok) {
@@ -350,18 +394,19 @@ bool tgpu_w4a16_gemm_opencl(const float* x_f32, int M,
     if (ok) ok = cl.read_buffer(d_y, y_f32, static_cast<std::size_t>(M) * N * 4, true);
 
     if (d_x) cl.release_buffer(d_x);
-    if (d_q) cl.release_buffer(d_q);
-    if (d_s) cl.release_buffer(d_s);
+    if (!use_pre && d_q) cl.release_buffer(d_q);
+    if (!use_pre && d_s) cl.release_buffer(d_s);
     if (d_y) cl.release_buffer(d_y);
     if (d_la) cl.release_buffer(d_la);
-    if (d_lu) cl.release_buffer(d_lu);
+    if (!use_pre && d_lu) cl.release_buffer(d_lu);
     return ok;
 }
 
 bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
                               const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
                               float* y_f32,
-                              const TensorView* lora_a, const TensorView* lora_b) {
+                              const TensorView* lora_a, const TensorView* lora_b,
+                              const TgpuLinearGpuHandle* preloaded) {
     auto& st = tgpu_cl_state();
     if (!st.ensure_ready()) return false;
     auto& cl = OpenCLRuntime::global();
@@ -376,22 +421,24 @@ bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
     std::vector<float> lora_act;
     prepare_tgpu_inputs(x_f32, M, layer_blob, desc, x_f16, lora_act);
 
-    // 2. Launch heavy FC1 W4A16 GEMM on Adreno 740 GPU (GPU-cached CL_MEM_COPY_HOST_PTR -> 440 GFLOPS!)
+    // 2. Launch heavy FC1 W4A16 GEMM on Adreno 740 GPU (reusing preloaded GPU weights if provided!)
     constexpr std::uint64_t kRO_Copy = (1ULL << 2) | (1ULL << 5);
     constexpr std::uint64_t kRW = (1ULL << 0);
     constexpr std::uint64_t kWO = (1ULL << 1);
+    const bool use_pre = (preloaded && preloaded->valid);
     void* d_x = cl.alloc_buffer(x_f16.size() * 2, kRO_Copy, x_f16.data());
-    void* d_q = cl.alloc_buffer(desc.q_packed_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.q_packed_off));
-    void* d_s = cl.alloc_buffer(desc.w_scale_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.w_scale_off));
+    void* d_q = use_pre ? preloaded->d_q : cl.alloc_buffer(desc.q_packed_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.q_packed_off));
+    void* d_s = use_pre ? preloaded->d_s : cl.alloc_buffer(desc.w_scale_bytes, kRO_Copy, const_cast<std::uint8_t*>(layer_blob + desc.w_scale_off));
     void* d_y = cl.alloc_buffer(static_cast<std::size_t>(M) * N * 4, kRW, nullptr);
     void* d_out = cl.alloc_buffer(static_cast<std::size_t>(M) * H * 4, kWO, nullptr);
     float dummy_f = 0.0f;
     fp16_t dummy_h = 0;
     void* d_la = (R > 0) ? cl.alloc_buffer(lora_act.size() * 4, kRO_Copy, lora_act.data())
                          : cl.alloc_buffer(4, kRO_Copy, &dummy_f);
-    void* d_lu = (R > 0) ? cl.alloc_buffer(static_cast<std::size_t>(R) * N * 2, kRO_Copy,
-                                           const_cast<std::uint8_t*>(layer_blob + desc.lora_up_off))
-                         : cl.alloc_buffer(2, kRO_Copy, &dummy_h);
+    void* d_lu = use_pre ? preloaded->d_lu
+                         : ((R > 0) ? cl.alloc_buffer(static_cast<std::size_t>(R) * N * 2, kRO_Copy,
+                                                      const_cast<std::uint8_t*>(layer_blob + desc.lora_up_off))
+                                    : cl.alloc_buffer(2, kRO_Copy, &dummy_h));
 
     bool ok = (d_x && d_q && d_s && d_y && d_out && d_la && d_lu);
     if (ok) {
@@ -407,7 +454,7 @@ bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
         ok = cl.enqueue_ndrange(st.k_m4n2, 2, gws, lws);
     }
 
-    // 3. OVERLAP: While Adreno 740 computes FC1 GEMM (~890 ms), CPU computes tiny adapter lora_a (raw x_f32!)
+    // 3. OVERLAP: While Adreno 740 computes FC1 GEMM, CPU computes tiny adapter lora_a (raw x_f32!)
     int Ra = 0;
     std::vector<float> ad_mid;
     std::vector<fp16_t> ad_b_f16_buf;
@@ -437,27 +484,30 @@ bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
                 }
             }
         });
-        if (lora_b->dtype == Dtype::F16) {
-            ad_b_ptr = reinterpret_cast<const fp16_t*>(lora_b->data);
-        } else {
-            const std::size_t cnt = static_cast<std::size_t>(N) * Ra;
-            ad_b_f16_buf.resize(cnt);
-            if (lora_b->dtype == Dtype::BF16) {
-                const auto* bp = reinterpret_cast<const bf16_t*>(lora_b->data);
-                for (std::size_t i = 0; i < cnt; ++i) ad_b_f16_buf[i] = f32_to_fp16(bf16_to_f32(bp[i]));
+        if (!use_pre) {
+            if (lora_b->dtype == Dtype::F16) {
+                ad_b_ptr = reinterpret_cast<const fp16_t*>(lora_b->data);
             } else {
-                const auto* bp = reinterpret_cast<const float*>(lora_b->data);
-                for (std::size_t i = 0; i < cnt; ++i) ad_b_f16_buf[i] = f32_to_fp16(bp[i]);
+                const std::size_t cnt = static_cast<std::size_t>(N) * Ra;
+                ad_b_f16_buf.resize(cnt);
+                if (lora_b->dtype == Dtype::BF16) {
+                    const auto* bp = reinterpret_cast<const bf16_t*>(lora_b->data);
+                    for (std::size_t i = 0; i < cnt; ++i) ad_b_f16_buf[i] = f32_to_fp16(bf16_to_f32(bp[i]));
+                } else {
+                    const auto* bp = reinterpret_cast<const float*>(lora_b->data);
+                    for (std::size_t i = 0; i < cnt; ++i) ad_b_f16_buf[i] = f32_to_fp16(bp[i]);
+                }
+                ad_b_ptr = ad_b_f16_buf.data();
             }
-            ad_b_ptr = ad_b_f16_buf.data();
         }
     }
 
     void* d_am = (Ra > 0) ? cl.alloc_buffer(ad_mid.size() * 4, kRO_Copy, ad_mid.data())
                           : cl.alloc_buffer(4, kRO_Copy, &dummy_f);
-    void* d_ab = (Ra > 0) ? cl.alloc_buffer(static_cast<std::size_t>(N) * Ra * 2, kRO_Copy,
-                                            const_cast<fp16_t*>(ad_b_ptr))
-                          : cl.alloc_buffer(2, kRO_Copy, &dummy_h);
+    void* d_ab = use_pre ? preloaded->d_ab
+                         : ((Ra > 0) ? cl.alloc_buffer(static_cast<std::size_t>(N) * Ra * 2, kRO_Copy,
+                                                       const_cast<fp16_t*>(ad_b_ptr))
+                                     : cl.alloc_buffer(2, kRO_Copy, &dummy_h));
 
     // 4. Fused GPU Epilogue: SVDQuant lora_up + Adapter lora_b (swapped) + SwiGLU -> [M, 14336]
     if (ok && d_am && d_ab) {
@@ -481,20 +531,22 @@ bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
     if (ok) ok = cl.read_buffer(d_out, y_f32, static_cast<std::size_t>(M) * H * 4, true);
 
     if (d_x) cl.release_buffer(d_x);
-    if (d_q) cl.release_buffer(d_q);
-    if (d_s) cl.release_buffer(d_s);
+    if (!use_pre && d_q) cl.release_buffer(d_q);
+    if (!use_pre && d_s) cl.release_buffer(d_s);
     if (d_y) cl.release_buffer(d_y);
     if (d_out) cl.release_buffer(d_out);
     if (d_la) cl.release_buffer(d_la);
-    if (d_lu) cl.release_buffer(d_lu);
+    if (!use_pre && d_lu) cl.release_buffer(d_lu);
     if (d_am) cl.release_buffer(d_am);
-    if (d_ab) cl.release_buffer(d_ab);
+    if (!use_pre && d_ab) cl.release_buffer(d_ab);
     return ok;
 }
 
 #else
-bool tgpu_w4a16_gemm_opencl(const float*, int, const std::uint8_t*, const TgpuLinearDesc&, float*) { return false; }
-bool tgpu_w4a16_swiglu_opencl(const float*, int, const std::uint8_t*, const TgpuLinearDesc&, float*, const TensorView*, const TensorView*) { return false; }
+TgpuLinearGpuHandle::TgpuLinearGpuHandle(const std::uint8_t*, const TgpuLinearDesc&, const TensorView*) {}
+TgpuLinearGpuHandle::~TgpuLinearGpuHandle() {}
+bool tgpu_w4a16_gemm_opencl(const float*, int, const std::uint8_t*, const TgpuLinearDesc&, float*, const TgpuLinearGpuHandle*) { return false; }
+bool tgpu_w4a16_swiglu_opencl(const float*, int, const std::uint8_t*, const TgpuLinearDesc&, float*, const TensorView*, const TensorView*, const TgpuLinearGpuHandle*) { return false; }
 #endif
 
 } // namespace pih3

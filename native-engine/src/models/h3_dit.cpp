@@ -1077,111 +1077,127 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                     std::memcpy(adaln_4x6xD.data() + 3 * mod_slot, mod_c.data() + 0 * mod_slot, mod_slot * sizeof(float));
                 }
 
-                // 2a. AdaLN Norm1 + Chunked QKV Projection (saves 2.8 GB RAM at 1376x768 5s!)
+                // 2a. AdaLN Norm1 + Chunked QKV Projection (upload QKV weights ONCE per layer!)
                 apply_modality_adaln_norm(hidden_fp32.data(), norm_buf.data(), total_tokens, kH3Hidden, norm1_w, row_mod, adaln_4x6xD, 0);
-                for (int off = 0; off < total_tokens; off += qkv_c) {
-                    const int len = std::min(qkv_c, total_tokens - off);
-                    const float* nb_ptr = norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden;
-                    if (tgpu_) {
-                        tgpu_w4a16_gemm_opencl(nb_ptr, len, tgpu_->layer_blob(layer), tgpu_->header().qkv, qkv_chunk.data());
-                        if (blk.qkv_lora_a && blk.qkv_lora_b)
-                            add_lora_branch(nb_ptr, len, kH3Hidden, blk.qkv_lora_a, blk.qkv_lora_b, qkv_chunk.data());
-                    } else {
-                        run_linear(cfg, nb_ptr, len, blk.qkv, qkv_chunk.data(), blk.qkv_lora_a, blk.qkv_lora_b);
-                    }
-                    if (blk.q_lora_a && blk.q_lora_b)
-                        add_lora_branch(nb_ptr, len, kH3Hidden, blk.q_lora_a, blk.q_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, 0);
-                    if (blk.k_lora_a && blk.k_lora_b)
-                        add_lora_branch(nb_ptr, len, kH3Hidden, blk.k_lora_a, blk.k_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, kH3InnerDim);
-                    if (blk.v_lora_a && blk.v_lora_b)
-                        add_lora_branch(nb_ptr, len, kH3Hidden, blk.v_lora_a, blk.v_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, 2 * kH3InnerDim);
+                {
+                    std::unique_ptr<TgpuLinearGpuHandle> qkv_gpu;
+                    if (tgpu_) qkv_gpu = std::make_unique<TgpuLinearGpuHandle>(tgpu_->layer_blob(layer), tgpu_->header().qkv);
+                    for (int off = 0; off < total_tokens; off += qkv_c) {
+                        const int len = std::min(qkv_c, total_tokens - off);
+                        const float* nb_ptr = norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden;
+                        if (tgpu_) {
+                            tgpu_w4a16_gemm_opencl(nb_ptr, len, tgpu_->layer_blob(layer), tgpu_->header().qkv, qkv_chunk.data(), qkv_gpu.get());
+                            if (blk.qkv_lora_a && blk.qkv_lora_b)
+                                add_lora_branch(nb_ptr, len, kH3Hidden, blk.qkv_lora_a, blk.qkv_lora_b, qkv_chunk.data());
+                        } else {
+                            run_linear(cfg, nb_ptr, len, blk.qkv, qkv_chunk.data(), blk.qkv_lora_a, blk.qkv_lora_b);
+                        }
+                        if (blk.q_lora_a && blk.q_lora_b)
+                            add_lora_branch(nb_ptr, len, kH3Hidden, blk.q_lora_a, blk.q_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, 0);
+                        if (blk.k_lora_a && blk.k_lora_b)
+                            add_lora_branch(nb_ptr, len, kH3Hidden, blk.k_lora_a, blk.k_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, kH3InnerDim);
+                        if (blk.v_lora_a && blk.v_lora_b)
+                            add_lora_branch(nb_ptr, len, kH3Hidden, blk.v_lora_a, blk.v_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, 2 * kH3InnerDim);
 
-                    for (int i = 0; i < len; ++i) {
-                        const int t = off + i;
-                        const float* row = qkv_chunk.data() + static_cast<std::size_t>(i) * (3 * kH3InnerDim);
-                        for (int h = 0; h < kH3Heads; ++h) {
-                            const std::size_t dst = (static_cast<std::size_t>(h) * total_tokens + t) * kH3HeadDim;
-                            std::memcpy(Q.data() + dst, row + h * kH3HeadDim, kH3HeadDim * sizeof(float));
-                            std::memcpy(K.data() + dst, row + kH3InnerDim + h * kH3HeadDim, kH3HeadDim * sizeof(float));
-                            std::memcpy(V.data() + dst, row + 2 * kH3InnerDim + h * kH3HeadDim, kH3HeadDim * sizeof(float));
+                        for (int i = 0; i < len; ++i) {
+                            const int t = off + i;
+                            const float* row = qkv_chunk.data() + static_cast<std::size_t>(i) * (3 * kH3InnerDim);
+                            for (int h = 0; h < kH3Heads; ++h) {
+                                const std::size_t dst = (static_cast<std::size_t>(h) * total_tokens + t) * kH3HeadDim;
+                                std::memcpy(Q.data() + dst, row + h * kH3HeadDim, kH3HeadDim * sizeof(float));
+                                std::memcpy(K.data() + dst, row + kH3InnerDim + h * kH3HeadDim, kH3HeadDim * sizeof(float));
+                                std::memcpy(V.data() + dst, row + 2 * kH3InnerDim + h * kH3HeadDim, kH3HeadDim * sizeof(float));
+                            }
                         }
                     }
                 }
 
-                // 2b. QK RMSNorm + 3D MMRoPE + Accelerated Attention (Flash2 / Sage / Spark+PVSkip)
+                // 2b. QK RMSNorm + 3D MMRoPE + Accelerated Attention
                 apply_qk_norm_and_rope(Q.data(), kH3Heads, total_tokens, kH3HeadDim, blk.q_norm, cos96, sin96);
                 apply_qk_norm_and_rope(K.data(), kH3Heads, total_tokens, kH3HeadDim, blk.k_norm, cos96, sin96);
 
-                if (cfg.backend == ComputeBackend::OpenCL &&
+                if ((cfg.backend == ComputeBackend::OpenCL || (tgpu_ && cfg.backend != ComputeBackend::NeonI8mm)) &&
                     attention_opencl(Q.data(), K.data(), V.data(), attn_out.data(), kH3Heads, total_tokens, kH3HeadDim, attn_cfg)) {
                 } else {
                     attention_neon(Q.data(), K.data(), V.data(), attn_out.data(), kH3Heads, total_tokens, kH3HeadDim, attn_cfg);
                 }
 
-                // 2c. Chunked OutProj + Gated MSA Residual (saves 1.6 GB RAM at 1376x768 5s!)
-                for (int off = 0; off < total_tokens; off += qkv_c) {
-                    const int len = std::min(qkv_c, total_tokens - off);
-                    for (int i = 0; i < len; ++i) {
-                        const int t = off + i;
-                        float* dst = attn_chunk.data() + static_cast<std::size_t>(i) * kH3InnerDim;
-                        for (int h = 0; h < kH3Heads; ++h) {
-                            const float* src = attn_out.data() + (static_cast<std::size_t>(h) * total_tokens + t) * kH3HeadDim;
-                            std::memcpy(dst + h * kH3HeadDim, src, kH3HeadDim * sizeof(float));
+                // 2c. Chunked OutProj + Gated MSA Residual (upload OutProj weights ONCE per layer!)
+                {
+                    std::unique_ptr<TgpuLinearGpuHandle> out_gpu;
+                    if (tgpu_ && !blk.out_proj_overlay)
+                        out_gpu = std::make_unique<TgpuLinearGpuHandle>(tgpu_->layer_blob(layer), tgpu_->header().out_proj);
+                    for (int off = 0; off < total_tokens; off += qkv_c) {
+                        const int len = std::min(qkv_c, total_tokens - off);
+                        for (int i = 0; i < len; ++i) {
+                            const int t = off + i;
+                            float* dst = attn_chunk.data() + static_cast<std::size_t>(i) * kH3InnerDim;
+                            for (int h = 0; h < kH3Heads; ++h) {
+                                const float* src = attn_out.data() + (static_cast<std::size_t>(h) * total_tokens + t) * kH3HeadDim;
+                                std::memcpy(dst + h * kH3HeadDim, src, kH3HeadDim * sizeof(float));
+                            }
                         }
-                    }
-                    if (blk.out_proj_overlay) {
-                        run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
-                        if (blk.out_lora_a && blk.out_lora_b)
-                            add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
-                    } else if (tgpu_) {
-                        tgpu_w4a16_gemm_opencl(attn_chunk.data(), len, tgpu_->layer_blob(layer), tgpu_->header().out_proj, o_chunk.data());
-                        if (blk.out_lora_a && blk.out_lora_b)
-                            add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
-                    } else {
-                        run_linear(cfg, attn_chunk.data(), len, blk.out_proj, o_chunk.data(), blk.out_lora_a, blk.out_lora_b);
-                    }
-                    float* h_dst = hidden_fp32.data() + static_cast<std::size_t>(off) * kH3Hidden;
-                    for (int i = 0; i < len; ++i) {
-                        const int mid = row_mod[off + i];
-                        const float* gate = adaln_4x6xD.data() + (static_cast<std::size_t>(mid) * 6 + 2) * kH3Hidden;
-                        for (int d = 0; d < kH3Hidden; ++d) {
-                            h_dst[static_cast<std::size_t>(i) * kH3Hidden + d] +=
-                                o_chunk[static_cast<std::size_t>(i) * kH3Hidden + d] * gate[d];
+                        if (blk.out_proj_overlay) {
+                            run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
+                            if (blk.out_lora_a && blk.out_lora_b)
+                                add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
+                        } else if (tgpu_) {
+                            tgpu_w4a16_gemm_opencl(attn_chunk.data(), len, tgpu_->layer_blob(layer), tgpu_->header().out_proj, o_chunk.data(), out_gpu.get());
+                            if (blk.out_lora_a && blk.out_lora_b)
+                                add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
+                        } else {
+                            run_linear(cfg, attn_chunk.data(), len, blk.out_proj, o_chunk.data(), blk.out_lora_a, blk.out_lora_b);
+                        }
+                        float* h_dst = hidden_fp32.data() + static_cast<std::size_t>(off) * kH3Hidden;
+                        for (int i = 0; i < len; ++i) {
+                            const int mid = row_mod[off + i];
+                            const float* gate = adaln_4x6xD.data() + (static_cast<std::size_t>(mid) * 6 + 2) * kH3Hidden;
+                            for (int d = 0; d < kH3Hidden; ++d) {
+                                h_dst[static_cast<std::size_t>(i) * kH3Hidden + d] +=
+                                    o_chunk[static_cast<std::size_t>(i) * kH3Hidden + d] * gate[d];
+                            }
                         }
                     }
                 }
 
-                // 2d. AdaLN Norm2 + Chunked Fused Dual-SwiGLU + FC2 (full FP16 overlay or W4A8 + LoRA) + Gated MLP Residual
+                // 2d. AdaLN Norm2 + Chunked Fused Dual-SwiGLU + FC2 (upload FC1 & FC2 weights ONCE per layer!)
                 apply_modality_adaln_norm(hidden_fp32.data(), norm_buf.data(), total_tokens, kH3Hidden, norm2_w, row_mod, adaln_4x6xD, 3);
-                for (int off = 0; off < total_tokens; off += cfg.ffn_chunk) {
-                    const int len = std::min(cfg.ffn_chunk, total_tokens - off);
-                    if (blk.fc1_overlay) {
-                        run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
-                                                 blk.fc1_overlay, ffn_mid.data());
-                    } else if (tgpu_) {
-                        tgpu_w4a16_swiglu_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len,
-                                                 tgpu_->layer_blob(layer), tgpu_->header().fc1, ffn_mid.data(),
-                                                 blk.fc1_lora_a, blk.fc1_lora_b);
-                    } else {
-                        run_swiglu(cfg, norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, blk.fc1, ffn_mid.data(),
-                                   blk.fc1_lora_a, blk.fc1_lora_b);
-                    }
-                    if (blk.fc2_overlay) {
-                        run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
-                    } else if (tgpu_) {
-                        tgpu_w4a16_gemm_opencl(ffn_mid.data(), len, tgpu_->layer_blob(layer), tgpu_->header().fc2, ffn_out.data());
-                        if (blk.fc2_lora_a && blk.fc2_lora_b)
-                            add_lora_branch(ffn_mid.data(), len, kH3FfnDim, blk.fc2_lora_a, blk.fc2_lora_b, ffn_out.data());
-                    } else {
-                        run_linear(cfg, ffn_mid.data(), len, blk.fc2, ffn_out.data(), blk.fc2_lora_a, blk.fc2_lora_b);
-                    }
-                    float* h_dst = hidden_fp32.data() + static_cast<std::size_t>(off) * kH3Hidden;
-                    for (int i = 0; i < len; ++i) {
-                        const int mid = row_mod[off + i];
-                        const float* gate = adaln_4x6xD.data() + (static_cast<std::size_t>(mid) * 6 + 5) * kH3Hidden;
-                        for (int d = 0; d < kH3Hidden; ++d) {
-                            h_dst[static_cast<std::size_t>(i) * kH3Hidden + d] +=
-                                ffn_out[static_cast<std::size_t>(i) * kH3Hidden + d] * gate[d];
+                {
+                    std::unique_ptr<TgpuLinearGpuHandle> fc1_gpu, fc2_gpu;
+                    if (tgpu_ && !blk.fc1_overlay)
+                        fc1_gpu = std::make_unique<TgpuLinearGpuHandle>(tgpu_->layer_blob(layer), tgpu_->header().fc1, blk.fc1_lora_b);
+                    if (tgpu_ && !blk.fc2_overlay)
+                        fc2_gpu = std::make_unique<TgpuLinearGpuHandle>(tgpu_->layer_blob(layer), tgpu_->header().fc2);
+                    for (int off = 0; off < total_tokens; off += cfg.ffn_chunk) {
+                        const int len = std::min(cfg.ffn_chunk, total_tokens - off);
+                        if (blk.fc1_overlay) {
+                            run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
+                                                     blk.fc1_overlay, ffn_mid.data());
+                        } else if (tgpu_) {
+                            tgpu_w4a16_swiglu_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len,
+                                                     tgpu_->layer_blob(layer), tgpu_->header().fc1, ffn_mid.data(),
+                                                     blk.fc1_lora_a, blk.fc1_lora_b, fc1_gpu.get());
+                        } else {
+                            run_swiglu(cfg, norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, blk.fc1, ffn_mid.data(),
+                                       blk.fc1_lora_a, blk.fc1_lora_b);
+                        }
+                        if (blk.fc2_overlay) {
+                            run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
+                        } else if (tgpu_) {
+                            tgpu_w4a16_gemm_opencl(ffn_mid.data(), len, tgpu_->layer_blob(layer), tgpu_->header().fc2, ffn_out.data(), fc2_gpu.get());
+                            if (blk.fc2_lora_a && blk.fc2_lora_b)
+                                add_lora_branch(ffn_mid.data(), len, kH3FfnDim, blk.fc2_lora_a, blk.fc2_lora_b, ffn_out.data());
+                        } else {
+                            run_linear(cfg, ffn_mid.data(), len, blk.fc2, ffn_out.data(), blk.fc2_lora_a, blk.fc2_lora_b);
+                        }
+                        float* h_dst = hidden_fp32.data() + static_cast<std::size_t>(off) * kH3Hidden;
+                        for (int i = 0; i < len; ++i) {
+                            const int mid = row_mod[off + i];
+                            const float* gate = adaln_4x6xD.data() + (static_cast<std::size_t>(mid) * 6 + 5) * kH3Hidden;
+                            for (int d = 0; d < kH3Hidden; ++d) {
+                                h_dst[static_cast<std::size_t>(i) * kH3Hidden + d] +=
+                                    ffn_out[static_cast<std::size_t>(i) * kH3Hidden + d] * gate[d];
+                            }
                         }
                     }
                 }

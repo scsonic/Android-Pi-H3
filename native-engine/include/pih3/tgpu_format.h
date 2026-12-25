@@ -100,15 +100,35 @@ private:
     std::unordered_map<std::string, TensorView> tensors_;
 };
 
+// RAII handle holding GPU-cached weights (d_q, d_s, d_lu, optional d_ab) for ONE linear layer.
+// Hoist this outside the token-chunk loop so weights are uploaded ONCE per layer instead of 4x-17x!
+struct TgpuLinearGpuHandle {
+    void* d_q = nullptr;
+    void* d_s = nullptr;
+    void* d_lu = nullptr;
+    void* d_ab = nullptr;
+    int Ra = 0;
+    bool valid = false;
+
+    TgpuLinearGpuHandle() = default;
+    TgpuLinearGpuHandle(const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
+                        const TensorView* adapter_lora_b = nullptr);
+    ~TgpuLinearGpuHandle();
+    TgpuLinearGpuHandle(const TgpuLinearGpuHandle&) = delete;
+    TgpuLinearGpuHandle& operator=(const TgpuLinearGpuHandle&) = delete;
+};
+
 // High-throughput Adreno OpenCL Coalesced SoA W4A16 GEMM + SVDQuant rank=32 epilogue
 bool tgpu_w4a16_gemm_opencl(const float* x_f32, int M,
                             const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
-                            float* y_f32);
+                            float* y_f32,
+                            const TgpuLinearGpuHandle* preloaded = nullptr);
 
 // High-throughput Adreno OpenCL Coalesced SoA W4A16 Fused Dual-SwiGLU (fc1 [2*H, K] -> [M, H])
 bool tgpu_w4a16_swiglu_opencl(const float* x_f32, int M,
                               const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
                               float* y_f32,
-                              const TensorView* lora_a = nullptr, const TensorView* lora_b = nullptr);
+                              const TensorView* lora_a = nullptr, const TensorView* lora_b = nullptr,
+                              const TgpuLinearGpuHandle* preloaded = nullptr);
 
 } // namespace pih3

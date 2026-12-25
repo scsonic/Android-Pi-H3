@@ -33,6 +33,7 @@ static void print_usage() {
 }
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string ckpt, adapter_path, text_bin_path, cond_latent_path, dwd_path, out_dir, save_latent_path;
     H3RunConfig cfg;
     cfg.width = 384;

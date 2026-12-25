@@ -156,7 +156,7 @@ class TaskQueueRepository(private val context: Context) {
             tgpuFiles.any { it.name.contains("pih3") || it.name.contains("fl2va") }
         val hasRef2vaTgpu = File(dir, "ref2va_4step.tgpu").exists() ||
             tgpuFiles.any { it.name.contains("ref2va") }
-        val hasAnyTgpu = tgpuFiles.isNotEmpty()
+        val hasAnyTgpu = hasPiH3Tgpu || hasRef2vaTgpu || tgpuFiles.isNotEmpty()
         val ditBlocksFound = if (hasAnyTgpu) 50 else 0
         return ModelDirStatus(true, ditBlocksFound, hasPiH3Tgpu, hasRef2vaTgpu, hasRef2vaTgpu, hasPiH3Tgpu)
     }

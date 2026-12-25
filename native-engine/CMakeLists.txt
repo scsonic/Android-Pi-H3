@@ -84,4 +84,11 @@ if(PIH3_BUILD_TESTS)
     if(NOT ANDROID)
         target_link_libraries(bench_tgpu PRIVATE pthread)
     endif()
+
+    if(ANDROID)
+        add_executable(bench_vk_w4a8
+            apps/bench_vk_w4a8.cpp
+        )
+        target_link_libraries(bench_vk_w4a8 PRIVATE pih3_native vulkan)
+    endif()
 endif()

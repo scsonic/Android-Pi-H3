@@ -1157,9 +1157,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                             }
                         }
                         if (blk.out_proj_overlay) {
-                            if (!(tgpu_ && tgpu_f16_dense_opencl(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, o_chunk.data()))) {
-                                run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
-                            }
+                            run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
                             if (blk.out_lora_a && blk.out_lora_b)
                                 add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
                         } else if (tgpu_) {
@@ -1192,11 +1190,8 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                     for (int off = 0; off < total_tokens; off += cfg.ffn_chunk) {
                         const int len = std::min(cfg.ffn_chunk, total_tokens - off);
                         if (blk.fc1_overlay) {
-                            if (!(tgpu_ && tgpu_f16_swiglu_swapped_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
-                                                                          blk.fc1_overlay, ffn_mid.data()))) {
-                                run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
-                                                         blk.fc1_overlay, ffn_mid.data());
-                            }
+                            run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
+                                                     blk.fc1_overlay, ffn_mid.data());
                         } else if (tgpu_) {
                             tgpu_w4a16_swiglu_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len,
                                                      tgpu_->layer_blob(layer), tgpu_->header().fc1, ffn_mid.data(),
@@ -1206,9 +1201,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                                        blk.fc1_lora_a, blk.fc1_lora_b);
                         }
                         if (blk.fc2_overlay) {
-                            if (!(tgpu_ && tgpu_f16_dense_opencl(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, ffn_out.data()))) {
-                                run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
-                            }
+                            run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
                         } else if (tgpu_) {
                             tgpu_w4a16_gemm_opencl(ffn_mid.data(), len, tgpu_->layer_blob(layer), tgpu_->header().fc2, ffn_out.data(), fc2_gpu.get());
                             if (blk.fc2_lora_a && blk.fc2_lora_b)

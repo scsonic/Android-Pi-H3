@@ -16,6 +16,7 @@ add_library(pih3_native STATIC
     src/kernels/w4a8_neon.cpp
     src/kernels/attn_neon.cpp
     src/kernels/cache_plan.cpp
+    src/kernels/tri_gemm_scheduler.cpp
     src/models/h3_dit.cpp
     src/models/dwd_decoder.cpp
 )

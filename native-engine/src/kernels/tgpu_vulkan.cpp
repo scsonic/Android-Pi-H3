@@ -1,5 +1,6 @@
 #include "pih3/tgpu_format.h"
 #include "pih3/thread_pool.h"
+#include "pih3/tri_gemm_scheduler.h"
 #include "pih3/w4a8.h"
 
 #if defined(__ANDROID__) && PIH3_HAS_VULKAN
@@ -7,6 +8,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -366,10 +368,20 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
     const int R = static_cast<int>(desc.svd_rank);
     const int k8_stride = K / 8;
 
-    // Optimal empirically tuned GPU/CPU split on Snapdragon 8 Gen 2 (Adreno 740 @ 680 MHz + 6 ARM64 cores):
-    const int pct = (K >= 14336) ? 79 : ((N >= 28672) ? 76 : 74);
-    const int m_gpu = (M >= 128) ? (((M * pct) / 100) & ~3) : M;
-    const int m_cpu = M - m_gpu;
+    // Dynamic Tri-Engine Scheduler (NPU + Vulkan W4A8 + ARM64 SDOT with 10% CPU headroom reserved!)
+    static bool s_sched_inited = false;
+    if (!s_sched_inited) {
+        s_sched_inited = true;
+        TriGemmScheduler::global().set_capabilities(
+            QnnHtpRuntime::global().available(), true, ThreadPool::global().num_threads());
+    }
+    const LinearShapeId shape_id = (K >= 14336) ? LinearShapeId::Fc2
+                                 : (N >= 28672) ? LinearShapeId::Fc1
+                                 : (K >= 7168)  ? LinearShapeId::OutProj
+                                                : LinearShapeId::Qkv;
+    const TriSplit split = TriGemmScheduler::global().plan(shape_id, M);
+    const int m_gpu = split.m_gpu;
+    const int m_cpu = M - m_gpu; // When NPU is active, split.m_npu will be dispatched to QnnHtpRuntime!
 
     // 1. Unified single-pass SmoothQuant + SVDQuant lora_down + 256-pt Hadamard + INT8 quantization
     //    Produces BOTH Vulkan uvec2[m_gpu, K/8] AND ARM64 SDOT xe/xo[m_cpu, K/2] in ONE pass!
@@ -482,16 +494,20 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
     // 3. CONCURRENT EXECUTION: Vulkan 1.3 W4A8 (dp4a) on rows [0, m_gpu) + ARM64 SDOT on rows [m_gpu, M)!
     const uint8_t* qp_ptr = layer_blob + desc.q_packed_off;
     const fp16_t* ws_ptr = reinterpret_cast<const fp16_t*>(layer_blob + desc.w_scale_off);
+    double gpu_ms = 0.0, cpu_ms = 0.0;
 
     std::thread cpu_thr;
     if (m_cpu > 0) {
         cpu_thr = std::thread([&] {
+            auto tc0 = std::chrono::steady_clock::now();
             cpu_sdot_tgpu_w4a8_rows(xe_cpu.data(), xo_cpu.data(), x_stat.data(),
                                     m_gpu, M, N, K, qp_ptr, ws_ptr, y_f32);
+            cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
         });
     }
 
     if (m_gpu > 0) {
+        auto tg0 = std::chrono::steady_clock::now();
         std::lock_guard<std::mutex> lk(rt.mu);
         VkDescriptorBufferInfo dbis[5] = {
             {bx.buf, 0, bx.size},
@@ -530,9 +546,11 @@ bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
         vkQueueWaitIdle(rt.queue);
 
         by.download(rt.dev, y_f32, static_cast<VkDeviceSize>(m_gpu) * N * 4);
+        gpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tg0).count();
     }
 
     if (cpu_thr.joinable()) cpu_thr.join();
+    TriGemmScheduler::global().record_timing(shape_id, split, 0.0, gpu_ms, cpu_ms);
 
     bx.destroy(rt.dev);
     bxs.destroy(rt.dev);

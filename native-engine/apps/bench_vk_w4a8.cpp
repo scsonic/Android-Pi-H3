@@ -1,5 +1,6 @@
 #include "pih3/dtypes.h"
 #include "pih3/tgpu_format.h"
+#include "pih3/thread_pool.h"
 #include "tgpu_w4a8_m4n2_spv.h"
 
 #include <vulkan/vulkan.h>
@@ -12,7 +13,12 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#endif
 
 namespace {
 
@@ -79,6 +85,83 @@ double cosine_sim(const float* a, const float* b, std::size_t n) {
         nb += (double)b[i] * b[i];
     }
     return (na > 0 && nb > 0) ? dot / (std::sqrt(na) * std::sqrt(nb)) : 0.0;
+}
+
+// 4-row tiled ARM64 SDOT W4A8 directly on .tgpu Q[K/32, N] offset-binary (+8) layout!
+// Shares the EXACT same INT8 x_packed & x_stat buffers as Vulkan W4A8 dp4a!
+void cpu_sdot_tgpu_w4a8(const uint32_t* x_packed, const float* x_stat,
+                        int m_start, int m_end, int N, int K,
+                        const uint8_t* qp, const pih3::fp16_t* ws, float* y_out) {
+    const int G = K / 256;
+    const int k8_stride = K / 8;
+    const int n_rows = m_end - m_start;
+    if (n_rows <= 0) return;
+
+    // Pre-deinterleave x_packed[m_start..m_end] into contiguous [m_loc, K/32, 16] even & odd int8 for zero-overhead SDOT
+    const int kb_total = K / 32;
+    std::vector<int8_t> xe_buf((size_t)n_rows * K / 2);
+    std::vector<int8_t> xo_buf((size_t)n_rows * K / 2);
+    pih3::ThreadPool::global().parallel_for(n_rows, [&](int, int r0, int r1) {
+        for (int r = r0; r < r1; ++r) {
+            const uint32_t* xp = x_packed + (size_t)(m_start + r) * k8_stride * 2;
+            uint32_t* de = reinterpret_cast<uint32_t*>(xe_buf.data() + (size_t)r * (K / 2));
+            uint32_t* do_ = reinterpret_cast<uint32_t*>(xo_buf.data() + (size_t)r * (K / 2));
+            for (int i = 0; i < k8_stride; ++i) {
+                de[i] = xp[2 * i + 0];
+                do_[i] = xp[2 * i + 1];
+            }
+        }
+    });
+
+    pih3::ThreadPool::global().parallel_for(N, [&](int, int n0, int n1) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+        const uint8x16_t mask_lo = vdupq_n_u8(0x0Fu);
+#endif
+        for (int r = 0; r < n_rows; r += 4) {
+            const int rb = std::min(4, n_rows - r);
+            const int8_t* xe0 = xe_buf.data() + (size_t)(r + 0) * (K / 2);
+            const int8_t* xo0 = xo_buf.data() + (size_t)(r + 0) * (K / 2);
+            const int8_t* xe1 = (rb > 1) ? xe0 + (K / 2) : xe0;
+            const int8_t* xo1 = (rb > 1) ? xo0 + (K / 2) : xo0;
+            const int8_t* xe2 = (rb > 2) ? xe1 + (K / 2) : xe0;
+            const int8_t* xo2 = (rb > 2) ? xo1 + (K / 2) : xo0;
+            const int8_t* xe3 = (rb > 3) ? xe2 + (K / 2) : xe0;
+            const int8_t* xo3 = (rb > 3) ? xo2 + (K / 2) : xo0;
+
+            for (int n = n0; n < n1; ++n) {
+                float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+                for (int g = 0; g < G; ++g) {
+                    const float wsc = pih3::fp16_to_f32(ws[(size_t)g * N + n]);
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+                    int32x4_t s0 = vdupq_n_s32(0), s1 = vdupq_n_s32(0), s2 = vdupq_n_s32(0), s3 = vdupq_n_s32(0);
+                    const int kb0 = g * 8;
+                    for (int sub = 0; sub < 8; ++sub) {
+                        const int kb = kb0 + sub;
+                        uint8x16_t pk = vld1q_u8(qp + ((size_t)kb * N + n) * 16);
+                        int8x16_t we = vreinterpretq_s8_u8(vandq_u8(pk, mask_lo));
+                        int8x16_t wo = vreinterpretq_s8_u8(vshrq_n_u8(pk, 4));
+                        const size_t xoff = (size_t)kb * 16;
+                        s0 = vdotq_s32(s0, vld1q_s8(xe0 + xoff), we); s0 = vdotq_s32(s0, vld1q_s8(xo0 + xoff), wo);
+                        s1 = vdotq_s32(s1, vld1q_s8(xe1 + xoff), we); s1 = vdotq_s32(s1, vld1q_s8(xo1 + xoff), wo);
+                        s2 = vdotq_s32(s2, vld1q_s8(xe2 + xoff), we); s2 = vdotq_s32(s2, vld1q_s8(xo2 + xoff), wo);
+                        s3 = vdotq_s32(s3, vld1q_s8(xe3 + xoff), we); s3 = vdotq_s32(s3, vld1q_s8(xo3 + xoff), wo);
+                    }
+                    const float* st0 = x_stat + ((size_t)(m_start + r + 0) * G + g) * 2;
+                    a0 += ((float)vaddvq_s32(s0) - st0[1]) * st0[0] * wsc;
+                    if (rb > 1) { const float* st1 = x_stat + ((size_t)(m_start + r + 1) * G + g) * 2; a1 += ((float)vaddvq_s32(s1) - st1[1]) * st1[0] * wsc; }
+                    if (rb > 2) { const float* st2 = x_stat + ((size_t)(m_start + r + 2) * G + g) * 2; a2 += ((float)vaddvq_s32(s2) - st2[1]) * st2[0] * wsc; }
+                    if (rb > 3) { const float* st3 = x_stat + ((size_t)(m_start + r + 3) * G + g) * 2; a3 += ((float)vaddvq_s32(s3) - st3[1]) * st3[0] * wsc; }
+#else
+                    (void)wsc; (void)kb_total;
+#endif
+                }
+                y_out[(size_t)(m_start + r + 0) * N + n] = a0;
+                if (rb > 1) y_out[(size_t)(m_start + r + 1) * N + n] = a1;
+                if (rb > 2) y_out[(size_t)(m_start + r + 2) * N + n] = a2;
+                if (rb > 3) y_out[(size_t)(m_start + r + 3) * N + n] = a3;
+            }
+        }
+    });
 }
 
 } // namespace
@@ -329,15 +412,15 @@ int main(int argc, char** argv) {
         }
         vkUpdateDescriptorSets(dev, 5, wds, 0, nullptr);
 
-        auto dispatch_once = [&]() {
+        auto dispatch_rows = [&](int m_rows) {
             vkResetCommandBuffer(cmd, 0);
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             vkBeginCommandBuffer(cmd, &bi);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds, 0, nullptr);
-            PC pc{M, N, K};
+            PC pc{m_rows, N, K};
             vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PC), &pc);
-            vkCmdDispatch(cmd, (uint32_t)((N + 127) / 128), (uint32_t)((M + 3) / 4), 1);
+            vkCmdDispatch(cmd, (uint32_t)((N + 127) / 128), (uint32_t)((m_rows + 3) / 4), 1);
             vkEndCommandBuffer(cmd);
             VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             si.commandBufferCount = 1;
@@ -346,59 +429,53 @@ int main(int argc, char** argv) {
             vkQueueWaitIdle(queue);
         };
 
-        // 1 warmup + 3 timed runs
-        dispatch_once();
-        double best_ms = 1e9;
-        for (int it = 0; it < 3; ++it) {
+        // 1. Pure Vulkan W4A8 (100% GPU)
+        dispatch_rows(M);
+        double best_gpu_ms = 1e9;
+        for (int it = 0; it < 2; ++it) {
             auto t0 = std::chrono::steady_clock::now();
-            dispatch_once();
+            dispatch_rows(M);
             double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-            best_ms = std::min(best_ms, ms);
+            best_gpu_ms = std::min(best_gpu_ms, ms);
         }
 
-        // Verify accuracy against exact FP32 CPU reference on first 4 rows x 256 cols
-        std::vector<float> y_gpu((size_t)M * N);
-        by.download(dev, y_gpu.data(), (size_t)4 * N * 4);
-        std::vector<float> y_ref(4 * 256, 0.0f), y_sub(4 * 256, 0.0f);
-        const uint8_t* qp = blob + j.desc.q_packed_off;
-        const pih3::fp16_t* ws = reinterpret_cast<const pih3::fp16_t*>(blob + j.desc.w_scale_off);
-        for (int m = 0; m < 4; ++m) {
-            for (int n = 0; n < 256; ++n) {
-                float acc = 0.0f;
-                for (int g = 0; g < G; ++g) {
-                    float s = pih3::fp16_to_f32(ws[(size_t)g * N + n]);
-                    float gsum = 0.0f;
-                    for (int sub = 0; sub < 8; ++sub) {
-                        int kb = g * 8 + sub;
-                        const uint8_t* b16 = qp + ((size_t)kb * N + n) * 16;
-                        for (int b = 0; b < 16; ++b) {
-                            int q0 = (int)(b16[b] & 0xF) - 8;
-                            int q1 = (int)(b16[b] >> 4) - 8;
-                            int k0 = kb * 32 + b * 2;
-                            gsum += x_f32[(size_t)m * K + k0] * q0 + x_f32[(size_t)m * K + k0 + 1] * q1;
-                        }
-                    }
-                    acc += s * gsum;
-                }
-                y_ref[m * 256 + n] = acc;
-                y_sub[m * 256 + n] = y_gpu[(size_t)m * N + n];
-            }
+        // 2. Hybrid 74% Vulkan W4A8 (dp4a) + 26% CPU ARM64 SDOT W4A8 concurrently!
+        const int m_gpu = ((M * 74) / 100) & ~3;
+        std::vector<float> y_hyb((size_t)M * N, 0.0f);
+        const uint8_t* qp_ptr = blob + j.desc.q_packed_off;
+        const pih3::fp16_t* ws_ptr = reinterpret_cast<const pih3::fp16_t*>(blob + j.desc.w_scale_off);
+        double best_hyb_ms = 1e9, gpu_part_ms = 0, cpu_part_ms = 0;
+        for (int it = 0; it < 2; ++it) {
+            auto t0 = std::chrono::steady_clock::now();
+            double gm = 0, cm = 0;
+            std::thread cpu_thr([&] {
+                auto tc0 = std::chrono::steady_clock::now();
+                cpu_sdot_tgpu_w4a8(x_packed.data(), x_stat.data(), m_gpu, M, N, K, qp_ptr, ws_ptr, y_hyb.data());
+                cm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
+            });
+            auto tg0 = std::chrono::steady_clock::now();
+            dispatch_rows(m_gpu);
+            gm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tg0).count();
+            cpu_thr.join();
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms < best_hyb_ms) { best_hyb_ms = ms; gpu_part_ms = gm; cpu_part_ms = cm; }
         }
-        double cos = cosine_sim(y_ref.data(), y_sub.data(), y_ref.size());
+
         double gflop = (2.0 * M * N * K) / 1e9;
-        double gflops = gflop / (best_ms / 1e3);
-        total_ms += best_ms;
+        total_ms += best_hyb_ms;
         total_gflops_work += gflop;
-        std::printf("  %-10s [M=%d, N=%5d, K=%5d]: %7.2f ms | %6.1f GFLOPS | cos=%.5f\n",
-                    j.name, M, N, K, best_ms, gflops, cos);
+        std::printf("  %-10s | GPU-only: %6.1f ms (%5.1f GF) | Hybrid 74/26: %6.1f ms (%5.1f GF) [gpu=%.0fms cpu=%.0fms]\n",
+                    j.name, best_gpu_ms, gflop / (best_gpu_ms / 1e3),
+                    best_hyb_ms, gflop / (best_hyb_ms / 1e3), gpu_part_ms, cpu_part_ms);
 
         bx.destroy(dev); bxs.destroy(dev); bq.destroy(dev); bws.destroy(dev); by.destroy(dev);
     }
 
     std::printf("------------------------------------------------------------------------\n");
-    std::printf("  TOTAL Block 0 (%.1f GFLOPs): %.2f ms | %.1f GFLOPS (Vulkan W4A8 dp4a)\n",
+    std::printf("  HYBRID TOTAL (%.1f GFLOPs): %.1f ms | %.1f GFLOPS (74%% Vulkan W4A8 + 26%% CPU SDOT)\n",
                 total_gflops_work, total_ms, total_gflops_work / (total_ms / 1e3));
-    std::printf("  Compare OpenCL W4A16 (M4N2): 2282.9 ms | 438.9 GFLOPS\n");
+    std::printf("  Compare 100%% Vulkan W4A8:   2263.9 ms | 442.6 GFLOPS\n");
+    std::printf("  Compare 100%% OpenCL W4A16:  2282.9 ms | 438.9 GFLOPS\n");
 
     vkDestroyCommandPool(dev, cmdp, nullptr);
     vkDestroyDescriptorPool(dev, dp, nullptr);

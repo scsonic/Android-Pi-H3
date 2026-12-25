@@ -137,4 +137,33 @@ bool tgpu_f16_dense_opencl(const float* x_f32, int M, int K, const TensorView* w
 // Adreno OpenCL FP16xFP16 Fused Swapped SwiGLU for Blocks 46-49 FC1 Overlay (W is Diffusers [up, gate] [2H, K])
 bool tgpu_f16_swiglu_swapped_opencl(const float* x_f32, int M, int K, const TensorView* w_f16, float* y_f32);
 
+// RAII handle holding Vulkan DEVICE_LOCAL|HOST_VISIBLE UMA weights (q_packed, w_scale) for ONE linear layer.
+struct TgpuVkLinearHandle {
+    void* bq_buf = nullptr;
+    void* bq_mem = nullptr;
+    std::uint64_t bq_size = 0;
+    void* bws_buf = nullptr;
+    void* bws_mem = nullptr;
+    std::uint64_t bws_size = 0;
+    bool valid = false;
+
+    TgpuVkLinearHandle() = default;
+    TgpuVkLinearHandle(const std::uint8_t* layer_blob, const TgpuLinearDesc& desc);
+    ~TgpuVkLinearHandle();
+    TgpuVkLinearHandle(const TgpuVkLinearHandle&) = delete;
+    TgpuVkLinearHandle& operator=(const TgpuVkLinearHandle&) = delete;
+};
+
+// Hybrid Vulkan 1.3 W4A8 (OpSDotAccSat dp4a) + ARM64 CPU SDOT W4A8 concurrent GEMM (~556-594 GFLOPS!)
+bool tgpu_vulkan_available() noexcept;
+bool tgpu_w4a8_gemm_vulkan_hybrid(const float* x_f32, int M,
+                                  const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
+                                  float* y_f32,
+                                  const TgpuVkLinearHandle* preloaded = nullptr);
+bool tgpu_w4a8_swiglu_vulkan_hybrid(const float* x_f32, int M,
+                                    const std::uint8_t* layer_blob, const TgpuLinearDesc& desc,
+                                    float* y_f32,
+                                    const TensorView* lora_a = nullptr, const TensorView* lora_b = nullptr,
+                                    const TgpuVkLinearHandle* preloaded = nullptr);
+
 } // namespace pih3

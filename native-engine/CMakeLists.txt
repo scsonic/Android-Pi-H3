@@ -31,7 +31,9 @@ if(ANDROID)
         -O3 -ffast-math -fno-math-errno
         -march=armv8.2-a+fp16+dotprod+i8mm+bf16
     )
-    target_link_libraries(pih3_native PUBLIC log android)
+    target_sources(pih3_native PRIVATE src/kernels/tgpu_vulkan.cpp)
+    target_compile_definitions(pih3_native PUBLIC PIH3_HAS_VULKAN=1)
+    target_link_libraries(pih3_native PUBLIC log android vulkan)
 elseif(APPLE)
     target_compile_options(pih3_native PRIVATE
         -O3 -ffast-math -fno-math-errno
@@ -89,6 +91,7 @@ if(PIH3_BUILD_TESTS)
         add_executable(bench_vk_w4a8
             apps/bench_vk_w4a8.cpp
         )
+        target_compile_options(bench_vk_w4a8 PRIVATE -march=armv8.2-a+dotprod+fp16+i8mm)
         target_link_libraries(bench_vk_w4a8 PRIVATE pih3_native vulkan)
     endif()
 endif()

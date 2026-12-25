@@ -150,13 +150,15 @@ class TaskQueueRepository(private val context: Context) {
         if (!dir.exists() || !dir.isDirectory) {
             return ModelDirStatus(false, 0, false, false, false, false)
         }
-        val hasFl2va = File(dir, "minimax-h3-fl2va-int4.safetensors").exists()
-        val hasRef2va = File(dir, "minimax-h3-ref2va-int4.safetensors").exists()
-        val hasDwd = File(dir, "pi_h3_1_5_2step_dwd_adapter.safetensors").exists() ||
-            File(dir, "pi_h3_1_5_4step_dwd_adapter.safetensors").exists()
-        val hasAnyflow = File(dir, "anyflow2_h3_ref2va_33b_4step_bf16.safetensors").exists()
-        val ditBlocksFound = if (hasFl2va || hasRef2va) 50 else 0
-        return ModelDirStatus(true, ditBlocksFound, hasDwd, hasAnyflow, hasRef2va, hasFl2va)
+        val tgpuFiles = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".tgpu") }.orEmpty()
+        val hasPiH3Tgpu = File(dir, "pih3_2step_dwd.tgpu").exists() ||
+            File(dir, "pih3_4step_dwd.tgpu").exists() ||
+            tgpuFiles.any { it.name.contains("pih3") || it.name.contains("fl2va") }
+        val hasRef2vaTgpu = File(dir, "ref2va_4step.tgpu").exists() ||
+            tgpuFiles.any { it.name.contains("ref2va") }
+        val hasAnyTgpu = tgpuFiles.isNotEmpty()
+        val ditBlocksFound = if (hasAnyTgpu) 50 else 0
+        return ModelDirStatus(true, ditBlocksFound, hasPiH3Tgpu, hasRef2vaTgpu, hasRef2vaTgpu, hasPiH3Tgpu)
     }
 
     private fun triggerQueueProcessing() {
@@ -194,8 +196,8 @@ class TaskQueueRepository(private val context: Context) {
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "Tela W4A8 safetensors weights not found",
-                    errorMessage = "Could not find minimax-h3-fl2va-int4.safetensors or minimax-h3-ref2va-int4.safetensors in ${cfg.modelDir}. Please download them in Settings."
+                    progressMessage = "Tela .tgpu model weights not found",
+                    errorMessage = "Could not find pih3_2step_dwd.tgpu (or *.tgpu) in ${cfg.modelDir}. Convert with converter/convert_tela_to_tgpu.py and copy to /sdcard/pih3_models/."
                 )
             }
             return
@@ -227,14 +229,19 @@ class TaskQueueRepository(private val context: Context) {
         }
 
         val isRef2va = cfg.telaVariant.ordinal == TelaNativeEngine.Variant.REF2VA_4STEP.id
-        val ckptFile = if (isRef2va) File(cfg.modelDir, "minimax-h3-ref2va-int4.safetensors")
-            else File(cfg.modelDir, "minimax-h3-fl2va-int4.safetensors")
-        val adapterFile = when {
-            isRef2va -> File(cfg.modelDir, "anyflow2_h3_ref2va_33b_4step_bf16.safetensors")
-            task.steps <= 2 -> File(cfg.modelDir, "pi_h3_1_5_2step_dwd_adapter.safetensors")
-            else -> File(cfg.modelDir, "pi_h3_1_5_4step_dwd_adapter.safetensors")
+        val preferredTgpu = when {
+            isRef2va -> File(cfg.modelDir, "ref2va_4step.tgpu")
+            task.steps <= 2 -> File(cfg.modelDir, "pih3_2step_dwd.tgpu")
+            else -> File(cfg.modelDir, "pih3_4step_dwd.tgpu")
         }
-        val dwdPath = if (!isRef2va && adapterFile.exists()) adapterFile.absolutePath else ""
+        val ckptFile = if (preferredTgpu.exists()) {
+            preferredTgpu
+        } else {
+            File(cfg.modelDir).listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".tgpu") } ?: preferredTgpu
+        }
+        // Self-contained .tgpu v2 embeds both LoRA/Overlays and SolH3DWDHead
+        val adapterPath = ""
+        val dwdPath = ""
 
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PiH3Video::InferenceWakeLock")
@@ -244,7 +251,7 @@ class TaskQueueRepository(private val context: Context) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
             TelaNativeEngine.nativeRunStreamingDiT(
                 checkpointPath = ckptFile.absolutePath,
-                adapterPath = if (adapterFile.exists()) adapterFile.absolutePath else "",
+                adapterPath = adapterPath,
                 dwdPath = dwdPath,
                 textBinPath = if (cacheHit) cacheBinFile.absolutePath else "",
                 condLatentPath = task.firstFramePath ?: "",

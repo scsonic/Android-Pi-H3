@@ -135,13 +135,17 @@ Java_com_example_pih3video_engine_TelaNativeEngine_nativeRunStreamingDiT(
             });
         if (!ok || g_cancel_requested.load()) return JNI_FALSE;
 
-        if (!dwdPath.empty() && !outDir.empty() && !vid_feat.empty()) {
+        std::string effDwdPath = dwdPath;
+        if (effDwdPath.empty() && dit.has_dwd()) {
+            effDwdPath = ckpt;
+        }
+        if (!effDwdPath.empty() && !outDir.empty() && !vid_feat.empty()) {
             if (progressListener && onProgress) {
                 jstring msg = env->NewStringUTF("SolH3DWDHead decoding RGB frames on-device...");
                 env->CallVoidMethod(progressListener, onProgress, steps, steps, 50, 50, msg);
                 env->DeleteLocalRef(msg);
             }
-            pih3::SolH3DwdDecoder dwd(dwdPath);
+            pih3::SolH3DwdDecoder dwd(effDwdPath);
             if (dwd.is_valid()) {
                 const int aligned_f = pih3::align_h3_frames(frames);
                 const int t_lat = pih3::h3_video_latent_t(aligned_f);

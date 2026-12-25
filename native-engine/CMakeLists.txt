@@ -45,6 +45,7 @@ if(PIH3_ENABLE_OPENCL)
     target_sources(pih3_native PRIVATE
         src/gpu/opencl_runtime.cpp
         src/kernels/w4a8_opencl.cpp
+        src/kernels/tgpu_opencl.cpp
         src/kernels/attn_opencl.cpp
     )
     target_compile_definitions(pih3_native PUBLIC PIH3_HAS_OPENCL=1)
@@ -74,5 +75,13 @@ if(PIH3_BUILD_TESTS)
     target_link_libraries(pih3_cli PRIVATE pih3_native)
     if(NOT ANDROID)
         target_link_libraries(pih3_cli PRIVATE pthread)
+    endif()
+
+    add_executable(bench_tgpu
+        apps/bench_tgpu.cpp
+    )
+    target_link_libraries(bench_tgpu PRIVATE pih3_native)
+    if(NOT ANDROID)
+        target_link_libraries(bench_tgpu PRIVATE pthread)
     endif()
 endif()

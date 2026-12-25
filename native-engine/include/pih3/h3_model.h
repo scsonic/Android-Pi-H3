@@ -4,6 +4,7 @@
 #include "pih3/cache_plan.h"
 #include "pih3/dtypes.h"
 #include "pih3/safetensors.h"
+#include "pih3/tgpu_format.h"
 #include "pih3/w4a8.h"
 
 #include <cstdint>
@@ -42,7 +43,7 @@ struct H3RunConfig {
     int steps = 2;    // 2 or 4
     int seed = 42;
     int ring_slots = 2; // Double-buffered streaming slots (flat < 2.2 GB RAM)
-    int ffn_chunk = 1024;
+    int ffn_chunk = 2048;
     bool enable_audio = true;
 };
 
@@ -86,11 +87,13 @@ public:
     explicit H3StreamingDiT(const std::string& safetensors_path, const std::string& adapter_path = "");
 
     bool is_valid() const noexcept { return valid_; }
-    bool has_adapter() const noexcept { return adapter_st_ != nullptr; }
+    bool is_tgpu() const noexcept { return tgpu_ != nullptr; }
+    bool has_dwd() const noexcept { return tgpu_ != nullptr && tgpu_->has_dwd(); }
+    bool has_adapter() const noexcept { return adapter_st_ != nullptr || (tgpu_ != nullptr && (tgpu_->header().flags & 4u) != 0); }
     int num_layers() const noexcept { return num_layers_; }
     bool is_ref2va() const noexcept { return is_ref2va_; }
-    int group_size() const noexcept { return blocks_.empty() ? 256 : blocks_[0].qkv.group_size; }
-    int svd_rank() const noexcept { return blocks_.empty() ? 0 : blocks_[0].qkv.rank; }
+    int group_size() const noexcept { return tgpu_ ? 256 : (blocks_.empty() ? 256 : blocks_[0].qkv.group_size); }
+    int svd_rank() const noexcept { return tgpu_ ? 32 : (blocks_.empty() ? 0 : blocks_[0].qkv.rank); }
     void lookup_final_t_emb(int steps, float out[8]) const noexcept;
 
     // Run full 2-step or 4-step DiT denoising with exact InProj, AdaLN, RingFeeder streaming,
@@ -155,8 +158,9 @@ private:
                                   const TensorView* basis_a, const TensorView* basis_b,
                                   float sigma_cur, float sigma_next, float shift, float* y) const;
 
-    SafetensorsFile st_;
+    std::unique_ptr<SafetensorsFile> st_;
     std::unique_ptr<SafetensorsFile> adapter_st_;
+    std::unique_ptr<TgpuFile> tgpu_;
     std::vector<BlockViews> blocks_;
     const TensorView* adaln_t_table_ = nullptr; // F32 [1025, 8]
     const TensorView* video_patch_w_ = nullptr;

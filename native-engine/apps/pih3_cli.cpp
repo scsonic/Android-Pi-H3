@@ -113,10 +113,15 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ERROR: Failed to load valid Tela W4A8 blocks from %s\n", ckpt.c_str());
         return 2;
     }
-    std::printf("Loaded %d streaming W4A8 DiT blocks (detected %s) | CPU=%d threads | OpenCL=%s\n",
-                dit.num_layers(), dit.is_ref2va() ? "Ref2VA" : "FL2VA/pi-H3",
+    std::printf("Loaded %d streaming %s DiT blocks (detected %s%s) | CPU=%d threads | OpenCL=%s\n",
+                dit.num_layers(), dit.is_tgpu() ? ".tgpu Coalesced SoA W4A16" : "W4A8",
+                dit.is_ref2va() ? "Ref2VA" : "FL2VA/pi-H3",
+                dit.has_dwd() ? " + embedded SolH3DWDHead" : "",
                 ThreadPool::global().num_threads(),
                 OpenCLRuntime::global().available() ? OpenCLRuntime::global().device_name().c_str() : "OFF");
+    if (dwd_path.empty() && dit.has_dwd()) {
+        dwd_path = ckpt;
+    }
 
     int text_len = 64;
     std::vector<float> text_embeds(static_cast<std::size_t>(text_len) * kH3TextDim, 0.01f);

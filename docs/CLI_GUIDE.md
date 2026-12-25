@@ -20,24 +20,30 @@ cmake --build native-engine/build_android_arm64 --target pih3_cli -j8
 
 ---
 
-## 2. Push & Run on an Android Device (Snapdragon 8 Gen 2 / QCS8550, 16 GB RAM)
+## 2. Convert to `.tgpu` v2 & Run on Android (Snapdragon 8 Gen 2 / QCS8550, 16 GB RAM)
 
-Place the official `.safetensors` weights (see [README.md](../README.md)) in `/sdcard/pih3_models/`, then push `pih3_cli`:
+Pack the official Tela `.safetensors` base + adapter once into a single self-contained `.tgpu` file (`~14.5 GiB`, 4KB-aligned, GPU-coalesced SoA, embedded `SolH3DWDHead`), then push both `.tgpu` and `pih3_cli`:
 
 ```bash
+python3 converter/convert_tela_to_tgpu.py \
+  --input minimax-h3-fl2va-int4.safetensors \
+  --adapter pi_h3_1_5_2step_dwd_adapter.safetensors \
+  --output pih3_2step_dwd.tgpu
+
+adb push pih3_2step_dwd.tgpu /sdcard/pih3_models/pih3_2step_dwd.tgpu
 adb push native-engine/build_android_arm64/pih3_cli /data/local/tmp/pih3_cli
 adb shell chmod +x /data/local/tmp/pih3_cli
 ```
 
-### Example: `1376×768` 22-Frame `pi-H3 1.5` 2-Step + Pure On-Device `SolH3DWDHead`
+### Example: `512×320` or `1376×768` 22-Frame `pi-H3 1.5` 2-Step (100% `.tgpu`, Zero `.safetensors`)
+
+When passing a `.tgpu` file, `--adapter` and `--dwd` are automatically loaded from the same `.tgpu` container:
 
 ```bash
 adb shell "/data/local/tmp/pih3_cli \
-  --checkpoint /sdcard/pih3_models/minimax-h3-fl2va-int4.safetensors \
-  --adapter /sdcard/pih3_models/pi_h3_1_5_2step_dwd_adapter.safetensors \
-  --dwd /sdcard/pih3_models/pi_h3_1_5_2step_dwd_adapter.safetensors \
+  --checkpoint /sdcard/pih3_models/pih3_2step_dwd.tgpu \
   --text-bin /data/local/tmp/text_03_driving.bin \
-  --size 1376x768 --frames 22 --steps 2 \
+  --size 512x320 --frames 22 --steps 2 \
   --backend hybrid --attn spark+sage \
   --out-dir /data/local/tmp/out_frames"
 ```
@@ -48,9 +54,7 @@ Wrap long runs with `nohup` so USB/Wi-Fi disconnects never interrupt rendering:
 
 ```bash
 adb shell 'nohup /data/local/tmp/pih3_cli \
-  --checkpoint /sdcard/pih3_models/minimax-h3-fl2va-int4.safetensors \
-  --adapter /sdcard/pih3_models/pi_h3_1_5_2step_dwd_adapter.safetensors \
-  --dwd /sdcard/pih3_models/pi_h3_1_5_2step_dwd_adapter.safetensors \
+  --checkpoint /sdcard/pih3_models/pih3_2step_dwd.tgpu \
   --text-bin /data/local/tmp/text_embeds_32b_02_sports_surfing.bin \
   --size 960x544 --frames 124 --steps 2 --seed 101 \
   --backend hybrid --attn spark+sage \
@@ -63,7 +67,7 @@ adb shell 'nohup /data/local/tmp/pih3_cli \
 
 | Flag | Values / Default | Description |
 | :--- | :--- | :--- |
-| `--checkpoint` | `<file.safetensors>` | Official Tela W4A8 base DiT (`minimax-h3-fl2va-int4` or `ref2va-int4`) |
+| `--checkpoint` | `<file.tgpu>` | Self-contained `.tgpu` v2 binary (auto-loads embedded Adapter & `SolH3DWDHead`; legacy `.safetensors` also supported) |
 | `--adapter` | `<file.safetensors>` | Optional `pi-H3 1.5` 2/4-step DWD adapter or `AnyFlow 2.0` Ref2VA LoRA |
 | `--dwd` | `<file.safetensors>` | Decode RGB `.ppm` frames directly on-device via `SolH3DWDHead` (zero Video VAE) |
 | `--backend` | `neon` \| `opencl` \| `hybrid` | Compute backend (`hybrid` splits M rows across ARM64 `i8mm` + Adreno OpenCL) |

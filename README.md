@@ -6,7 +6,7 @@
 
 `android-tela` is a bare-metal C++20 & Kotlin Android video generation engine inspired by and format-compatible with **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. It ports Tela's quantized **W4A8** streaming DiT architecture, sparse/quantized attention kernels, step-caching planners, and on-device **SolH3DWDHead** pixel refiner from CUDA to **ARM64 NEON (`i8mm` / `SDOT` / `FP16`) + Qualcomm Adreno OpenCL**, enabling photorealistic `1376×768` and 5-second `960×544` / `544×960` video generation directly on flagship Android smartphones without cloud servers or a separate 4.8 GB Video VAE.
 
-> **Credits & Upstream Reference**: All model formats, quantization layouts, adapter overlay rules, attention heuristics, and DWD head mathematics follow **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. No custom or re-uploaded weights are required — `android-tela` loads official Tela & Lakonik `.safetensors` checkpoints directly.
+> **Credits & Upstream Reference**: All model quantization schemes, adapter overlay rules, attention heuristics, and DWD head mathematics follow **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. Use `converter/convert_tela_to_tgpu.py` once on your PC/Mac to pack official Tela & Lakonik `.safetensors` checkpoints into a single 4KB-aligned, GPU-coalesced **`.tgpu`** file for Android (zero `.safetensors` or JSON parsing at runtime!).
 
 ---
 
@@ -14,10 +14,18 @@
 
 1. **Download & Install the APK**:
    Grab the latest pre-built ARM64 Release APK from **[GitHub Releases](https://github.com/scsonic/android-tela/releases/latest)** (`AndroidTela-*-arm64-v8a-release.apk`) and install it on your Snapdragon Android phone (12–16 GB RAM recommended).
-2. **Download Official Weights** (in-app Settings downloader or manual copy to `/sdcard/pih3_models/`):
-   - No custom Hugging Face mirror needed — use the official weights referenced by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** below.
+2. **Convert Official Weights to `.tgpu` (One-Time Offline Pack)**:
+   Download the official weights referenced by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** below, then run:
+   ```bash
+   python3 converter/convert_tela_to_tgpu.py \
+     --input minimax-h3-fl2va-int4.safetensors \
+     --adapter pi_h3_1_5_2step_dwd_adapter.safetensors \
+     --output pih3_2step_dwd.tgpu
+   adb push pih3_2step_dwd.tgpu /sdcard/pih3_models/
+   ```
+   This packs all 50 pre-transposed GPU-coalesced W4A16 DiT blocks, SVDQuant LoRAs, Blocks 46–49 FP16 Overlays, and `SolH3DWDHead` into **one self-contained `.tgpu` file** (`~14.5 GiB`).
 3. **Generate**:
-   Choose resolution (`960×544`, `544×960`, `1376×768`), duration (`22` frames or `124` frames / 5s), and backend (`Hybrid CPU+GPU`, `Spark + Sage INT8`) right in the app.
+   Choose resolution (`512×320`, `960×544`, `544×960`, `1376×768`), duration (`22` frames or `124` frames / 5s), and backend (`Hybrid CPU+GPU`, `Spark + Sage INT8`) right in the app.
 
 *(For developers who want headless `adb` benchmarking or CLI batch rendering, see [docs/CLI_GUIDE.md](docs/CLI_GUIDE.md).)*
 
@@ -35,8 +43,8 @@
 
 | Subsystem | Upstream Tela Concept | Android-Tela Mobile Implementation |
 | :--- | :--- | :--- |
-| **Weight Format** | Pre-quantized W4A8 `.safetensors` (SVDQuant `rank=32`, `group_size=256`, SmoothQuant scales) | Zero-copy `mmap` loader (`safetensors.cpp`), directly loads official `sfumato-ai/MiniMax-H3-INT4` checkpoints |
-| **Linear GEMM & Fused SwiGLU** | W4A8 GEMM + SVDQuant low-rank branch + fused Dual-SwiGLU | **ARM64 NEON `i8mm` (`vmmlaq_s32`) / `SDOT` (`vdotq_s32`)**, **Qualcomm Adreno OpenCL** (`w4a8_opencl.cpp`), and **Hybrid CPU+GPU** concurrent row-split (`HybridHetero`) |
+| **Weight Format (`.tgpu` v2)** | Pre-quantized W4A8 `.safetensors` (SVDQuant `rank=32`, `group_size=256`, 256-pt Hadamard, SmoothQuant) | **4KB Page-Aligned `.tgpu` v2** (`tgpu_format.h` + `convert_tela_to_tgpu.py`): pre-transposed GPU-Coalesced SoA `uint4[K/32, N]` (offset-binary `+8` nibbles), binary TOC (zero JSON), all 50 DiT layers + Adapter + `SolH3DWDHead` in one file |
+| **Linear GEMM & Fused SwiGLU** | W4A8 GEMM + SVDQuant low-rank branch + fused Dual-SwiGLU | **Adreno 740 Zero-Spill `M4N2` Coalesced SoA W4A16 OpenCL** (`tgpu_opencl.cpp`, **438.9 GFLOPS peak**, **4.06s/layer**, GPU-fused `lora_up` + Adapter LoRA + SwiGLU) + ARM64 NEON `i8mm`/`SDOT` fallback |
 | **Memory Streaming** | Per-block weight streaming without holding the 33B DiT in RAM | Double-buffered **`RingFeeder`** (`madvise(MADV_WILLNEED)` prefetch + `MADV_DONTNEED` evict) + 2048-token chunked QKV / OutProj / FFN (`~5.6 GB` peak RAM even at `1376×768` 5s) |
 | **Attention Accelerators** | FlashAttention-2, SageAttention INT8 (Smooth-K), Spark Sparse Attention + Sparge PV-Skip | `attn_neon.cpp` (ARM64 `SDOT` online-softmax Flash2/Sage INT8 + Tela-aligned Spark `min_rows=12288` & Step-0 dense warmup) + `attn_opencl.cpp` |
 | **Step Caching & Token Pruning** | TeaCache, TaylorSeer (5+ steps), CodecOPSD / PCRG reference token pruning | `cache_plan.cpp` & `codecopsd.cpp` matching Tela's `plan/make.cpp` thresholds |

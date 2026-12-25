@@ -224,27 +224,43 @@ void apply_qk_norm_and_rope(float* qk, int heads, int seq_len, int head_dim,
 } // namespace
 
 const TensorView* H3StreamingDiT::find_tensor(const std::string& suffix) const {
-    if (st_.has(suffix)) return &st_.at(suffix);
+    if (tgpu_) {
+        if (const TensorView* tv = tgpu_->find(suffix)) return tv;
+        return tgpu_->find("model.diffusion_model." + suffix);
+    }
+    if (!st_) return nullptr;
+    if (st_->has(suffix)) return &st_->at(suffix);
     std::string alt = "model.diffusion_model." + suffix;
-    if (st_.has(alt)) return &st_.at(alt);
+    if (st_->has(alt)) return &st_->at(alt);
     return nullptr;
 }
 
 const TensorView* H3StreamingDiT::find_adapter_tensor(const std::string& name) const {
-    if (!adapter_st_) return nullptr;
-    if (adapter_st_->has(name)) return &adapter_st_->at(name);
-    std::string alt = "model.diffusion_model." + name;
-    if (adapter_st_->has(alt)) return &adapter_st_->at(alt);
+    if (adapter_st_) {
+        if (adapter_st_->has(name)) return &adapter_st_->at(name);
+        std::string alt = "model.diffusion_model." + name;
+        if (adapter_st_->has(alt)) return &adapter_st_->at(alt);
+    }
+    if (tgpu_) {
+        if (const TensorView* tv = tgpu_->find(name)) return tv;
+        return tgpu_->find("model.diffusion_model." + name);
+    }
     return nullptr;
 }
 
-H3StreamingDiT::H3StreamingDiT(const std::string& safetensors_path, const std::string& adapter_path)
-    : st_(safetensors_path) {
+H3StreamingDiT::H3StreamingDiT(const std::string& safetensors_path, const std::string& adapter_path) {
+    if (safetensors_path.size() >= 5 &&
+        safetensors_path.compare(safetensors_path.size() - 5, 5, ".tgpu") == 0) {
+        tgpu_ = std::make_unique<TgpuFile>(safetensors_path);
+        is_ref2va_ = tgpu_->is_ref2va();
+    } else {
+        st_ = std::make_unique<SafetensorsFile>(safetensors_path);
+        if (safetensors_path.find("ref2va") != std::string::npos) {
+            is_ref2va_ = true;
+        }
+    }
     if (!adapter_path.empty()) {
         adapter_st_ = std::make_unique<SafetensorsFile>(adapter_path);
-    }
-    if (safetensors_path.find("ref2va") != std::string::npos) {
-        is_ref2va_ = true;
     }
 
     adaln_t_table_ = find_tensor("adaln_t_table");
@@ -273,21 +289,23 @@ H3StreamingDiT::H3StreamingDiT(const std::string& safetensors_path, const std::s
     aud_basis_a_ = find_adapter_tensor("audio_proj_out.basis_proj.lora_A.weight");
     aud_basis_b_ = find_adapter_tensor("audio_proj_out.basis_proj.lora_B.weight");
 
-    blocks_.reserve(kH3Layers);
-    for (int i = 0; i < kH3Layers; ++i) {
+    const int max_blocks = tgpu_ ? tgpu_->num_layers() : kH3Layers;
+    blocks_.reserve(max_blocks);
+    for (int i = 0; i < max_blocks; ++i) {
         std::string pfx = "blocks." + std::to_string(i);
         std::string tpfx = "transformer_blocks." + std::to_string(i);
         BlockViews bv;
-        bv.qkv = st_.inspect_w4a8_layer(pfx + ".attn.qkv_proj");
-        bv.out_proj = st_.inspect_w4a8_layer(pfx + ".attn.out_proj");
-        if (!bv.out_proj.valid()) bv.out_proj = st_.inspect_w4a8_layer(pfx + ".attn.o_proj");
-        bv.fc1 = st_.inspect_w4a8_layer(pfx + ".mlp.fc1");
-        if (!bv.fc1.valid()) bv.fc1 = st_.inspect_w4a8_layer(pfx + ".ffn.gate_up_proj");
-        bv.fc2 = st_.inspect_w4a8_layer(pfx + ".mlp.fc2");
-        if (!bv.fc2.valid()) bv.fc2 = st_.inspect_w4a8_layer(pfx + ".ffn.down_proj");
-
-        if (!bv.qkv.valid() || !bv.out_proj.valid() || !bv.fc1.valid() || !bv.fc2.valid()) {
-            break;
+        if (!tgpu_) {
+            bv.qkv = st_->inspect_w4a8_layer(pfx + ".attn.qkv_proj");
+            bv.out_proj = st_->inspect_w4a8_layer(pfx + ".attn.out_proj");
+            if (!bv.out_proj.valid()) bv.out_proj = st_->inspect_w4a8_layer(pfx + ".attn.o_proj");
+            bv.fc1 = st_->inspect_w4a8_layer(pfx + ".mlp.fc1");
+            if (!bv.fc1.valid()) bv.fc1 = st_->inspect_w4a8_layer(pfx + ".ffn.gate_up_proj");
+            bv.fc2 = st_->inspect_w4a8_layer(pfx + ".mlp.fc2");
+            if (!bv.fc2.valid()) bv.fc2 = st_->inspect_w4a8_layer(pfx + ".ffn.down_proj");
+            if (!bv.qkv.valid() || !bv.out_proj.valid() || !bv.fc1.valid() || !bv.fc2.valid()) {
+                break;
+            }
         }
 
         bv.q_norm = find_tensor(pfx + ".attn.q_norm.weight");
@@ -1007,12 +1025,20 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
             RingFeeder ring(
                 num_layers_, cfg.ring_slots,
                 [&](int layer, int) {
-                    const auto& b = blocks_[layer];
-                    if (b.file_end > b.file_begin) st_.prefetch_range(b.file_begin, b.file_end - b.file_begin);
+                    if (tgpu_) {
+                        tgpu_->prefetch_layer(layer);
+                    } else {
+                        const auto& b = blocks_[layer];
+                        if (b.file_end > b.file_begin) st_->prefetch_range(b.file_begin, b.file_end - b.file_begin);
+                    }
                 },
                 [&](int layer, int) {
-                    const auto& b = blocks_[layer];
-                    if (b.file_end > b.file_begin) st_.evict_range(b.file_begin, b.file_end - b.file_begin);
+                    if (tgpu_) {
+                        tgpu_->evict_layer(layer);
+                    } else {
+                        const auto& b = blocks_[layer];
+                        if (b.file_end > b.file_begin) st_->evict_range(b.file_begin, b.file_end - b.file_begin);
+                    }
                 });
             ring.start();
 
@@ -1056,7 +1082,13 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 for (int off = 0; off < total_tokens; off += qkv_c) {
                     const int len = std::min(qkv_c, total_tokens - off);
                     const float* nb_ptr = norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden;
-                    run_linear(cfg, nb_ptr, len, blk.qkv, qkv_chunk.data(), blk.qkv_lora_a, blk.qkv_lora_b);
+                    if (tgpu_) {
+                        tgpu_w4a16_gemm_opencl(nb_ptr, len, tgpu_->layer_blob(layer), tgpu_->header().qkv, qkv_chunk.data());
+                        if (blk.qkv_lora_a && blk.qkv_lora_b)
+                            add_lora_branch(nb_ptr, len, kH3Hidden, blk.qkv_lora_a, blk.qkv_lora_b, qkv_chunk.data());
+                    } else {
+                        run_linear(cfg, nb_ptr, len, blk.qkv, qkv_chunk.data(), blk.qkv_lora_a, blk.qkv_lora_b);
+                    }
                     if (blk.q_lora_a && blk.q_lora_b)
                         add_lora_branch(nb_ptr, len, kH3Hidden, blk.q_lora_a, blk.q_lora_b, qkv_chunk.data(), 3 * kH3InnerDim, 0);
                     if (blk.k_lora_a && blk.k_lora_b)
@@ -1101,6 +1133,10 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                         run_dense_proj(attn_chunk.data(), len, kH3InnerDim, blk.out_proj_overlay, nullptr, o_chunk.data());
                         if (blk.out_lora_a && blk.out_lora_b)
                             add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
+                    } else if (tgpu_) {
+                        tgpu_w4a16_gemm_opencl(attn_chunk.data(), len, tgpu_->layer_blob(layer), tgpu_->header().out_proj, o_chunk.data());
+                        if (blk.out_lora_a && blk.out_lora_b)
+                            add_lora_branch(attn_chunk.data(), len, kH3InnerDim, blk.out_lora_a, blk.out_lora_b, o_chunk.data());
                     } else {
                         run_linear(cfg, attn_chunk.data(), len, blk.out_proj, o_chunk.data(), blk.out_lora_a, blk.out_lora_b);
                     }
@@ -1122,12 +1158,20 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                     if (blk.fc1_overlay) {
                         run_dense_swiglu_swapped(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, kH3Hidden,
                                                  blk.fc1_overlay, ffn_mid.data());
+                    } else if (tgpu_) {
+                        tgpu_w4a16_swiglu_opencl(norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len,
+                                                 tgpu_->layer_blob(layer), tgpu_->header().fc1, ffn_mid.data(),
+                                                 blk.fc1_lora_a, blk.fc1_lora_b);
                     } else {
                         run_swiglu(cfg, norm_buf.data() + static_cast<std::size_t>(off) * kH3Hidden, len, blk.fc1, ffn_mid.data(),
                                    blk.fc1_lora_a, blk.fc1_lora_b);
                     }
                     if (blk.fc2_overlay) {
                         run_dense_proj(ffn_mid.data(), len, kH3FfnDim, blk.fc2_overlay, nullptr, ffn_out.data());
+                    } else if (tgpu_) {
+                        tgpu_w4a16_gemm_opencl(ffn_mid.data(), len, tgpu_->layer_blob(layer), tgpu_->header().fc2, ffn_out.data());
+                        if (blk.fc2_lora_a && blk.fc2_lora_b)
+                            add_lora_branch(ffn_mid.data(), len, kH3FfnDim, blk.fc2_lora_a, blk.fc2_lora_b, ffn_out.data());
                     } else {
                         run_linear(cfg, ffn_mid.data(), len, blk.fc2, ffn_out.data(), blk.fc2_lora_a, blk.fc2_lora_b);
                     }

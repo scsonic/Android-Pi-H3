@@ -5,6 +5,7 @@ mnn_out/
 *.mnn.weight
 *.gguf
 *.safetensors
+*.tgpu
 *.onnx
 *.onnx.data
 *.bin

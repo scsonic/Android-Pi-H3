@@ -337,7 +337,7 @@ fun SettingsScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Tela Safetensors Model Directory", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Tela .tgpu Model Directory (4KB-Aligned GPU Streaming)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = settings.modelDir,
                     onValueChange = { dir -> viewModel.updateSettings(settings.copy(modelDir = dir)) },

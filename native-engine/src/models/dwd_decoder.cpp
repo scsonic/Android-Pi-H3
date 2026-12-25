@@ -78,12 +78,23 @@ bool write_ppm(const std::string& path, const std::uint8_t* rgb, int w, int h) {
 } // namespace
 
 const TensorView* SolH3DwdDecoder::find_opt(const std::string& name) const {
-    if (st_.has(name)) return &st_.at(name);
+    if (tgpu_) {
+        if (const TensorView* tv = tgpu_->find(name)) return tv;
+        return tgpu_->find("model.diffusion_model." + name);
+    }
+    if (!st_) return nullptr;
+    if (st_->has(name)) return &st_->at(name);
     std::string alt = "model.diffusion_model." + name;
-    return st_.has(alt) ? &st_.at(alt) : nullptr;
+    return st_->has(alt) ? &st_->at(alt) : nullptr;
 }
 
-SolH3DwdDecoder::SolH3DwdDecoder(const std::string& dwd_safetensors_path) : st_(dwd_safetensors_path) {
+SolH3DwdDecoder::SolH3DwdDecoder(const std::string& model_or_dwd_path) {
+    if (model_or_dwd_path.size() >= 5 &&
+        model_or_dwd_path.compare(model_or_dwd_path.size() - 5, 5, ".tgpu") == 0) {
+        tgpu_ = std::make_unique<TgpuFile>(model_or_dwd_path);
+    } else {
+        st_ = std::make_unique<SafetensorsFile>(model_or_dwd_path);
+    }
     valid_ = (find_opt("dwd_pixel_refiner.blocks.0.attn.to_qkv.weight") != nullptr);
 }
 

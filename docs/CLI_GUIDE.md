@@ -20,43 +20,47 @@ cmake --build native-engine/build_android_arm64 --target pih3_cli -j8
 
 ---
 
-## 2. Convert to `.tgpu` v2 & Run on Android (Snapdragon 8 Gen 2 / QCS8550, 16 GB RAM)
+## 2. Download or Convert `.asft` v2 & Run on Android (Snapdragon 8 Gen 2 / QCS8550, 16 GB RAM)
 
-Pack the official Tela `.safetensors` base + adapter once into a single self-contained `.tgpu` file (`~14.5 GiB`, 4KB-aligned, GPU-coalesced SoA, embedded `SolH3DWDHead`), then push both `.tgpu` and `pih3_cli`:
+Download a pre-converted `.asft` model directly from **[`huggingface.co/evankuo/ASFT`](https://huggingface.co/evankuo/ASFT/tree/main/minimax-h3-int4)**, or pack official INT4 `.safetensors` base + adapter once into a single self-contained `.asft` file (`~14.5 GiB`, 4KB-aligned, Coalesced SoA, embedded `SolH3DWDHead`):
 
 ```bash
-python3 converter/convert_tela_to_tgpu.py \
+python3 converter/convert_to_asft.py \
   --input minimax-h3-fl2va-int4.safetensors \
   --adapter pi_h3_1_5_2step_dwd_adapter.safetensors \
-  --output pih3_2step_dwd.tgpu
+  --output minimax-h3-pih3-2step-dwd.asft
 
-adb push pih3_2step_dwd.tgpu /sdcard/pih3_models/pih3_2step_dwd.tgpu
+adb push minimax-h3-pih3-2step-dwd.asft /sdcard/pih3_models/minimax-h3-pih3-2step-dwd.asft
 adb push native-engine/build_android_arm64/pih3_cli /data/local/tmp/pih3_cli
 adb shell chmod +x /data/local/tmp/pih3_cli
 ```
 
-### Example: `512×320` or `1376×768` 22-Frame `pi-H3 1.5` 2-Step (100% `.tgpu`, Zero `.safetensors`)
+### Example: `512×320` or `1376×768` 22-Frame `pi-H3 1.5` 2-Step (100% `.asft`, Tri-Engine NPU + Vulkan + CPU)
 
-When passing a `.tgpu` file, `--adapter` and `--dwd` are automatically loaded from the same `.tgpu` container:
+When passing an `.asft` file, `--adapter` and `--dwd` are automatically loaded from the same `.asft` container:
 
 ```bash
-adb shell "/data/local/tmp/pih3_cli \
-  --checkpoint /sdcard/pih3_models/pih3_2step_dwd.tgpu \
+adb shell 'LD_LIBRARY_PATH=/data/local/tmp/qnn_dsp \
+  ADSP_LIBRARY_PATH="/data/local/tmp/qnn_dsp;/vendor/dsp/cdsp;/system/lib/rfsa/adsp" \
+  /data/local/tmp/pih3_cli \
+  --checkpoint /data/media/0/pih3_models/minimax-h3-pih3-2step-dwd.asft \
   --text-bin /data/local/tmp/text_03_driving.bin \
-  --size 512x320 --frames 22 --steps 2 \
+  --size 1376x768 --frames 22 --steps 2 \
   --backend hybrid --attn spark+sage \
-  --out-dir /data/local/tmp/out_frames"
+  --out-dir /data/local/tmp/out_frames'
 ```
 
-### Example: `960×544` or `544×960` 5-Second (124 Frames) Background Render
+### Example: `1376×768` 5-Second (124 Frames) Background Render
 
 Wrap long runs with `nohup` so USB/Wi-Fi disconnects never interrupt rendering:
 
 ```bash
-adb shell 'nohup /data/local/tmp/pih3_cli \
-  --checkpoint /sdcard/pih3_models/pih3_2step_dwd.tgpu \
-  --text-bin /data/local/tmp/text_embeds_32b_02_sports_surfing.bin \
-  --size 960x544 --frames 124 --steps 2 --seed 101 \
+adb shell 'nohup env LD_LIBRARY_PATH=/data/local/tmp/qnn_dsp \
+  ADSP_LIBRARY_PATH="/data/local/tmp/qnn_dsp;/vendor/dsp/cdsp;/system/lib/rfsa/adsp" \
+  /data/local/tmp/pih3_cli \
+  --checkpoint /data/media/0/pih3_models/minimax-h3-pih3-2step-dwd.asft \
+  --text-bin /data/local/tmp/text_embeds_32b_03_driving_mountain.bin \
+  --size 1376x768 --frames 124 --steps 2 --seed 42 \
   --backend hybrid --attn spark+sage \
   --out-dir /data/local/tmp/out_5s > /data/local/tmp/run_5s.log 2>&1 < /dev/null &'
 ```

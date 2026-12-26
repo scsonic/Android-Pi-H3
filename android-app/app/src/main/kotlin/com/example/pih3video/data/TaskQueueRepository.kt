@@ -150,15 +150,15 @@ class TaskQueueRepository(private val context: Context) {
         if (!dir.exists() || !dir.isDirectory) {
             return ModelDirStatus(false, 0, false, false, false, false)
         }
-        val tgpuFiles = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".tgpu") }.orEmpty()
-        val hasPiH3Tgpu = File(dir, "pih3_2step_dwd.tgpu").exists() ||
-            File(dir, "pih3_4step_dwd.tgpu").exists() ||
-            tgpuFiles.any { it.name.contains("pih3") || it.name.contains("fl2va") }
-        val hasRef2vaTgpu = File(dir, "ref2va_4step.tgpu").exists() ||
-            tgpuFiles.any { it.name.contains("ref2va") }
-        val hasAnyTgpu = hasPiH3Tgpu || hasRef2vaTgpu || tgpuFiles.isNotEmpty()
-        val ditBlocksFound = if (hasAnyTgpu) 50 else 0
-        return ModelDirStatus(true, ditBlocksFound, hasPiH3Tgpu, hasRef2vaTgpu, hasRef2vaTgpu, hasPiH3Tgpu)
+        val asftFiles = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".asft") }.orEmpty()
+        val hasPiH3Asft = File(dir, "minimax-h3-pih3-2step-dwd.asft").exists() ||
+            File(dir, "minimax-h3-pih3-4step-dwd.asft").exists() ||
+            asftFiles.any { it.name.contains("pih3") || it.name.contains("fl2va") }
+        val hasRef2vaAsft = File(dir, "minimax-h3-ref2va-4step-anyflow2.asft").exists() ||
+            asftFiles.any { it.name.contains("ref2va") }
+        val hasAnyAsft = hasPiH3Asft || hasRef2vaAsft || asftFiles.isNotEmpty()
+        val ditBlocksFound = if (hasAnyAsft) 50 else 0
+        return ModelDirStatus(true, ditBlocksFound, hasPiH3Asft, hasRef2vaAsft, hasRef2vaAsft, hasPiH3Asft)
     }
 
     private fun triggerQueueProcessing() {
@@ -196,8 +196,8 @@ class TaskQueueRepository(private val context: Context) {
                     status = TaskStatus.FAILED,
                     completedAtMs = endMs,
                     processingDurationMs = endMs - startMs,
-                    progressMessage = "Tela .tgpu model weights not found",
-                    errorMessage = "Could not find pih3_2step_dwd.tgpu (or *.tgpu) in ${cfg.modelDir}. Convert with converter/convert_tela_to_tgpu.py and copy to /sdcard/pih3_models/."
+                    progressMessage = "ASFT model weights not found",
+                    errorMessage = "Could not find *.asft in ${cfg.modelDir}. Open Settings and download MiniMax-H3 .asft directly from evankuo/ASFT."
                 )
             }
             return
@@ -229,17 +229,17 @@ class TaskQueueRepository(private val context: Context) {
         }
 
         val isRef2va = cfg.telaVariant.ordinal == TelaNativeEngine.Variant.REF2VA_4STEP.id
-        val preferredTgpu = when {
-            isRef2va -> File(cfg.modelDir, "ref2va_4step.tgpu")
-            task.steps <= 2 -> File(cfg.modelDir, "pih3_2step_dwd.tgpu")
-            else -> File(cfg.modelDir, "pih3_4step_dwd.tgpu")
+        val preferredAsft = when {
+            isRef2va -> File(cfg.modelDir, "minimax-h3-ref2va-4step-anyflow2.asft")
+            task.steps <= 2 -> File(cfg.modelDir, "minimax-h3-pih3-2step-dwd.asft")
+            else -> File(cfg.modelDir, "minimax-h3-pih3-4step-dwd.asft")
         }
-        val ckptFile = if (preferredTgpu.exists()) {
-            preferredTgpu
+        val ckptFile = if (preferredAsft.exists()) {
+            preferredAsft
         } else {
-            File(cfg.modelDir).listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".tgpu") } ?: preferredTgpu
+            File(cfg.modelDir).listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".asft") } ?: preferredAsft
         }
-        // Self-contained .tgpu v2 embeds both LoRA/Overlays and SolH3DWDHead
+        // Self-contained .asft v2 embeds both LoRA/Overlays and SolH3DWDHead
         val adapterPath = ""
         val dwdPath = ""
 

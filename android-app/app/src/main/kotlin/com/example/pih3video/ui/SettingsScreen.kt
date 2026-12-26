@@ -337,7 +337,7 @@ fun SettingsScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Tela .tgpu Model Directory (4KB-Aligned GPU Streaming)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("ASFT Model Directory (4KB-Aligned Streaming)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = settings.modelDir,
                     onValueChange = { dir -> viewModel.updateSettings(settings.copy(modelDir = dir)) },
@@ -366,12 +366,12 @@ fun SettingsScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(
-                    text = "Download Official Tela W4A8 Weights (Resumable)",
+                    text = "Download ASFT Models (Resumable)",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Sources: sfumato-ai/MiniMax-H3-INT4 & Lakonik/pi-H3 (native .safetensors streaming)",
+                    text = "Source: huggingface.co/evankuo/ASFT (single-file CPU/OpenCL/Vulkan/NPU streaming)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -403,34 +403,23 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = { viewModel.startModelDownload(HfModelPack.TELA_FL2VA_W4A8) },
+                                onClick = { viewModel.startModelDownload(HfModelPack.ASFT_PIH3_2STEP_DWD) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("FL2VA T2V/I2V (11G)", style = MaterialTheme.typography.labelMedium)
+                                Text("pi-H3 2-Step .asft (14.5G)", style = MaterialTheme.typography.labelMedium)
                             }
                             Button(
-                                onClick = { viewModel.startModelDownload(HfModelPack.PIH3_DWD_4STEP) },
+                                onClick = { viewModel.startModelDownload(HfModelPack.ASFT_PIH3_4STEP_DWD) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("pi-H3 4-Step (3.5G)", style = MaterialTheme.typography.labelMedium)
+                                Text("pi-H3 4-Step .asft (14.5G)", style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        OutlinedButton(
+                            onClick = { viewModel.startModelDownload(HfModelPack.ASFT_REF2VA_4STEP_ANYFLOW2) },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            OutlinedButton(
-                                onClick = { viewModel.startModelDownload(HfModelPack.TELA_REF2VA_4STEP) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Ref2VA Base (11G)", style = MaterialTheme.typography.labelMedium)
-                            }
-                            OutlinedButton(
-                                onClick = { viewModel.startModelDownload(HfModelPack.ANYFLOW2_REF2VA_4STEP) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("AnyFlow2 4-Step (2.6G)", style = MaterialTheme.typography.labelMedium)
-                            }
+                            Text("Ref2VA 4-Step AnyFlow2 .asft (13.6G)", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     if (downloadState.statusMessage.isNotEmpty()) {

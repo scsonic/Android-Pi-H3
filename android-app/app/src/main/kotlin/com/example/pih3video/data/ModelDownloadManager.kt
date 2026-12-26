@@ -17,30 +17,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 enum class HfModelPack(val label: String, val sizeHint: String, val repoUrl: String) {
-    TELA_FL2VA_W4A8(
-        "Tela FL2VA (T2V/I2V) W4A8",
-        "~11.0 GB",
-        "https://huggingface.co/sfumato-ai/MiniMax-H3-INT4/resolve/main"
+    ASFT_PIH3_2STEP_DWD(
+        "MiniMax-H3 pi-H3 2-Step DWD (.asft, Fastest)",
+        "14.5 GB",
+        "https://huggingface.co/evankuo/ASFT/resolve/main"
     ),
-    PIH3_DWD_2STEP(
-        "pi-H3 1.5 2-Step DWD Adapter (Fastest)",
-        "~3.5 GB",
-        "https://huggingface.co/Lakonik/pi-H3/resolve/main"
+    ASFT_PIH3_4STEP_DWD(
+        "MiniMax-H3 pi-H3 4-Step DWD (.asft, High Quality)",
+        "14.5 GB",
+        "https://huggingface.co/evankuo/ASFT/resolve/main"
     ),
-    PIH3_DWD_4STEP(
-        "pi-H3 1.5 4-Step DWD Adapter",
-        "~3.5 GB",
-        "https://huggingface.co/Lakonik/pi-H3/resolve/main"
-    ),
-    TELA_REF2VA_4STEP(
-        "Tela Ref2VA W4A8 Base",
-        "~11.0 GB",
-        "https://huggingface.co/sfumato-ai/MiniMax-H3-INT4/resolve/main"
-    ),
-    ANYFLOW2_REF2VA_4STEP(
-        "AnyFlow 2.0 Ref2VA 4-Step LoRA",
-        "~2.65 GB",
-        "https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors/resolve/main"
+    ASFT_REF2VA_4STEP_ANYFLOW2(
+        "MiniMax-H3 Ref2VA 4-Step AnyFlow2 (.asft)",
+        "13.6 GB",
+        "https://huggingface.co/evankuo/ASFT/resolve/main"
     )
 }
 
@@ -57,11 +47,12 @@ data class ModelDownloadState(
 )
 
 /**
- * Resumable Hugging Face weight downloader for official Tela W4A8 & pi-H3 / AnyFlow 2.0 adapters.
+ * Resumable Hugging Face downloader for self-contained ASFT (Android SafeTensors) v2 models
+ * from evankuo/ASFT (CPU + OpenCL + Vulkan + Hexagon NPU unified layer-streaming container).
  */
 class ModelDownloadManager {
     companion object {
-        const val HF_REPO_ID = "sfumato-ai/MiniMax-H3-INT4"
+        const val HF_REPO_ID = "evankuo/ASFT"
         private const val BASE_URL = "https://huggingface.co/$HF_REPO_ID/resolve/main"
     }
 
@@ -72,19 +63,15 @@ class ModelDownloadManager {
     val state: StateFlow<ModelDownloadState> = _state.asStateFlow()
 
     /**
-     * Build the exact list of (remotePath, localFilename) pairs required by PiH3Diffusion.
+     * Build the exact list of (remotePath, localFilename) pairs for self-contained .asft v2 models.
      */
     fun buildManifest(pack: HfModelPack): List<Pair<String, String>> = when (pack) {
-        HfModelPack.TELA_REF2VA_4STEP ->
-            listOf("dit/minimax-h3-ref2va-int4.safetensors" to "minimax-h3-ref2va-int4.safetensors")
-        HfModelPack.TELA_FL2VA_W4A8 ->
-            listOf("dit/minimax-h3-fl2va-int4.safetensors" to "minimax-h3-fl2va-int4.safetensors")
-        HfModelPack.PIH3_DWD_2STEP ->
-            listOf("pi_h3_1_5_2step_dwd_adapter/diffusion_pytorch_model.safetensors" to "pi_h3_1_5_2step_dwd_adapter.safetensors")
-        HfModelPack.PIH3_DWD_4STEP ->
-            listOf("pi_h3_1_5_4step_dwd_adapter/diffusion_pytorch_model.safetensors" to "pi_h3_1_5_4step_dwd_adapter.safetensors")
-        HfModelPack.ANYFLOW2_REF2VA_4STEP ->
-            listOf("anyflow2_h3_ref2va_33b_4step_bf16.safetensors" to "anyflow2_h3_ref2va_33b_4step_bf16.safetensors")
+        HfModelPack.ASFT_PIH3_2STEP_DWD ->
+            listOf("minimax-h3-int4/minimax-h3-pih3-2step-dwd.asft" to "minimax-h3-pih3-2step-dwd.asft")
+        HfModelPack.ASFT_PIH3_4STEP_DWD ->
+            listOf("minimax-h3-int4/minimax-h3-pih3-4step-dwd.asft" to "minimax-h3-pih3-4step-dwd.asft")
+        HfModelPack.ASFT_REF2VA_4STEP_ANYFLOW2 ->
+            listOf("minimax-h3-int4/minimax-h3-ref2va-4step-anyflow2.asft" to "minimax-h3-ref2va-4step-anyflow2.asft")
     }
 
     fun startDownload(pack: HfModelPack, targetDirPath: String, onFinished: () -> Unit) {

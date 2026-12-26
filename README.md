@@ -2,11 +2,11 @@
 
 **On-Device MiniMax-H3 / pi-H3 1.5 / Ref2VA Video Generation App & Engine for Android (Snapdragon / ARM64)**
 
-🎬 **[Live Demo Videos (GitHub Pages)](https://scsonic.github.io/android-tela/)** &nbsp;•&nbsp; 📦 **[Download Latest Release APK](https://github.com/scsonic/android-tela/releases/latest)** &nbsp;•&nbsp; 🔗 **[Upstream: sfumato-ai/tela](https://github.com/sfumato-ai/tela)**
+🎬 **[Live Demo Videos (GitHub Pages)](https://scsonic.github.io/android-tela/)** &nbsp;•&nbsp; 📦 **[Download Latest Release APK](https://github.com/scsonic/android-tela/releases/latest)** &nbsp;•&nbsp; 🤗 **[ASFT Models (evankuo/ASFT)](https://huggingface.co/evankuo/ASFT)** &nbsp;•&nbsp; 🔗 **[Upstream: sfumato-ai/tela](https://github.com/sfumato-ai/tela)**
 
-`android-tela` is a bare-metal C++20 & Kotlin Android video generation engine inspired by and format-compatible with **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. It ports Tela's quantized **W4A8** streaming DiT architecture, sparse/quantized attention kernels, step-caching planners, and on-device **SolH3DWDHead** pixel refiner from CUDA to **ARM64 NEON (`i8mm` / `SDOT` / `FP16`) + Qualcomm Adreno OpenCL**, enabling photorealistic `1376×768` and 5-second `960×544` / `544×960` video generation directly on flagship Android smartphones without cloud servers or a separate 4.8 GB Video VAE.
+`android-tela` is a bare-metal C++20 & Kotlin Android video generation engine powered by the **[ASFT (Android SafeTensors, `.asft`)](docs/ASFT_FORMAT.md)** streaming container and a **Tri-Engine Heterogeneous W4A8 Scheduler (`Qualcomm Hexagon V73 NPU + Adreno 740 Vulkan 1.3 W4A8 dp4a + ARM64 SDOT/i8mm`)**, inspired by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. It streams 33B MiniMax-H3 / pi-H3 1.5 layers on-device with fixed low RAM and decodes RGB via pure-C++ **SolH3DWDHead** without cloud servers or a separate 4.8 GB Video VAE.
 
-> **Credits & Upstream Reference**: All model quantization schemes, adapter overlay rules, attention heuristics, and DWD head mathematics follow **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**. Use `converter/convert_tela_to_tgpu.py` once on your PC/Mac to pack official Tela & Lakonik `.safetensors` checkpoints into a single 4KB-aligned, GPU-coalesced **`.tgpu`** file for Android (zero `.safetensors` or JSON parsing at runtime!).
+> **ASFT Format (`.asft`)**: *ASFT is an Android-optimized tensor container inspired by SafeTensors, featuring 4KB-aligned storage, layer-by-layer streaming, pre-transposed SoA layouts, and heterogeneous CPU/GPU/NPU inference.* Ready-to-run INT4 MiniMax-H3 `.asft` weights can be downloaded directly inside the app from **[`evankuo/ASFT`](https://huggingface.co/evankuo/ASFT)**, or converted offline with `converter/convert_to_asft.py`.
 
 ---
 
@@ -14,18 +14,18 @@
 
 1. **Download & Install the APK**:
    Grab the latest pre-built ARM64 Release APK from **[GitHub Releases](https://github.com/scsonic/android-tela/releases/latest)** (`AndroidTela-*-arm64-v8a-release.apk`) and install it on your Snapdragon Android phone (12–16 GB RAM recommended).
-2. **Convert Official Weights to `.tgpu` (One-Time Offline Pack)**:
-   Download the official weights referenced by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** below, then run:
+2. **Download `.asft` Model Directly in the App (or via `adb`)**:
+   Open **Settings → Download ASFT Models** to download ready-to-run self-contained `.asft` checkpoints directly from **[`huggingface.co/evankuo/ASFT`](https://huggingface.co/evankuo/ASFT/tree/main/minimax-h3-int4)** (resumable), or convert your own INT4 SafeTensors with:
    ```bash
-   python3 converter/convert_tela_to_tgpu.py \
+   python3 converter/convert_to_asft.py \
      --input minimax-h3-fl2va-int4.safetensors \
      --adapter pi_h3_1_5_2step_dwd_adapter.safetensors \
-     --output pih3_2step_dwd.tgpu
-   adb push pih3_2step_dwd.tgpu /sdcard/pih3_models/
+     --output minimax-h3-pih3-2step-dwd.asft
+   adb push minimax-h3-pih3-2step-dwd.asft /sdcard/pih3_models/
    ```
-   This packs all 50 pre-transposed GPU-coalesced W4A16 DiT blocks, SVDQuant LoRAs, Blocks 46–49 FP16 Overlays, and `SolH3DWDHead` into **one self-contained `.tgpu` file** (`~14.5 GiB`).
+   One single `.asft` file (`~14.5 GiB`) embeds all 50 pre-transposed SoA W4A8 DiT blocks, SVDQuant LoRAs, Blocks 46–49 FP16 Overlays, and `SolH3DWDHead` — and directly feeds **CPU, OpenCL, Vulkan 1.3, and Hexagon NPU** with zero re-conversion!
 3. **Generate**:
-   Choose resolution (`512×320`, `960×544`, `544×960`, `1376×768`), duration (`22` frames or `124` frames / 5s), and backend (`Hybrid CPU+GPU`, `Spark + Sage INT8`) right in the app.
+   Choose resolution (`512×320`, `960×544`, `544×960`, `1376×768`), duration (`22` frames or `124` frames / 5s), and backend (`Hybrid` Tri-Engine NPU+Vulkan+CPU, automatically falling back to Vulkan+CPU when NPU is absent).
 
 *(For developers who want headless `adb` benchmarking or CLI batch rendering, see [docs/CLI_GUIDE.md](docs/CLI_GUIDE.md).)*
 
@@ -43,8 +43,8 @@
 
 | Subsystem | Upstream Tela Concept | Android-Tela Mobile Implementation |
 | :--- | :--- | :--- |
-| **Weight Format (`.tgpu` v2)** | Pre-quantized W4A8 `.safetensors` (SVDQuant `rank=32`, `group_size=256`, 256-pt Hadamard, SmoothQuant) | **4KB Page-Aligned `.tgpu` v2** (`tgpu_format.h` + `convert_tela_to_tgpu.py`): pre-transposed GPU-Coalesced SoA `uint4[K/32, N]` (offset-binary `+8` nibbles), binary TOC (zero JSON), all 50 DiT layers + Adapter + `SolH3DWDHead` in one file |
-| **Linear GEMM & Fused SwiGLU** | W4A8 GEMM + SVDQuant low-rank branch + fused Dual-SwiGLU | **Adreno 740 Zero-Spill `M4N2` Coalesced SoA W4A16 OpenCL** (`tgpu_opencl.cpp`, **438.9 GFLOPS peak**, **4.06s/layer**, GPU-fused `lora_up` + Adapter LoRA + SwiGLU) + ARM64 NEON `i8mm`/`SDOT` fallback |
+| **Weight Format (`.asft` v2)** | Pre-quantized W4A8 `.safetensors` (SVDQuant `rank=32`, `group_size=256`, 256-pt Hadamard, SmoothQuant) | **4KB Page-Aligned `.asft` v2** ([ASFT_FORMAT.md](docs/ASFT_FORMAT.md) + `convert_to_asft.py`): pre-transposed Coalesced SoA `uint4[K/32, N]` (`+8` nibbles), binary TOC (zero JSON), all 50 DiT layers + Adapter + `SolH3DWDHead` in one file |
+| **Tri-Engine GEMM Scheduler** | W4A8 GEMM + SVDQuant low-rank branch + fused Dual-SwiGLU | **[Tri-Engine Scheduler](docs/TRI_ENGINE_SCHEDULER.md)**: **Hexagon V73 NPU (`4.41 TOPS`, `cos=0.9998`) + Adreno 740 Vulkan 1.3 W4A8 `dp4a` (`443 GFLOPS`) + ARM64 `SDOT`** running concurrently with 10% CPU headroom (automatic `r_npu=0` fallback on non-NPU devices) |
 | **Memory Streaming** | Per-block weight streaming without holding the 33B DiT in RAM | Double-buffered **`RingFeeder`** (`madvise(MADV_WILLNEED)` prefetch + `MADV_DONTNEED` evict) + 2048-token chunked QKV / OutProj / FFN (`~5.6 GB` peak RAM even at `1376×768` 5s) |
 | **Attention Accelerators** | FlashAttention-2, SageAttention INT8 (Smooth-K), Spark Sparse Attention + Sparge PV-Skip | `attn_neon.cpp` (ARM64 `SDOT` online-softmax Flash2/Sage INT8 + Tela-aligned Spark `min_rows=12288` & Step-0 dense warmup) + `attn_opencl.cpp` |
 | **Step Caching & Token Pruning** | TeaCache, TaylorSeer (5+ steps), CodecOPSD / PCRG reference token pruning | `cache_plan.cpp` & `codecopsd.cpp` matching Tela's `plan/make.cpp` thresholds |
@@ -53,17 +53,15 @@
 
 ---
 
-## Supported Official Weights (No Custom Hugging Face Mirror Required)
+## Ready-to-Run `.asft` Weights ([`evankuo/ASFT`](https://huggingface.co/evankuo/ASFT))
 
-`android-tela` reads the exact `.safetensors` files referenced by **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** directly from their official Hugging Face repositories:
+Download single-file `.asft` models directly in the Android app (or via `huggingface-cli`):
 
-| Role | Official Hugging Face Repository | File | Size |
-| :--- | :--- | :--- | :---: |
-| **FL2VA / pi-H3 Base DiT (W4A8)** | [`sfumato-ai/MiniMax-H3-INT4`](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4) | `dit/minimax-h3-fl2va-int4.safetensors` | ~11.0 GB |
-| **Ref2VA Base DiT (W4A8)** | [`sfumato-ai/MiniMax-H3-INT4`](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4) | `dit/minimax-h3-ref2va-int4.safetensors` | ~11.0 GB |
-| **pi-H3 1.5 2-Step DWD Adapter** | [`Lakonik/pi-H3`](https://huggingface.co/Lakonik/pi-H3) | `pi_h3_1_5_2step_dwd_adapter/diffusion_pytorch_model.safetensors` | ~3.5 GB |
-| **pi-H3 1.5 4-Step DWD Adapter** | [`Lakonik/pi-H3`](https://huggingface.co/Lakonik/pi-H3) | `pi_h3_1_5_4step_dwd_adapter/diffusion_pytorch_model.safetensors` | ~3.5 GB |
-| **AnyFlow 2.0 Ref2VA 4-Step LoRA** | [`sfumato-ai/AnyFlow2-H3-safetensors`](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) | `anyflow2_h3_ref2va_33b_4step_bf16.safetensors` | ~2.65 GB |
+| Model | Hugging Face Path (`evankuo/ASFT`) | Size | Notes |
+| :--- | :--- | :---: | :--- |
+| **pi-H3 1.5 2-Step DWD** | `minimax-h3-int4/minimax-h3-pih3-2step-dwd.asft` | `14.51 GiB` | Fastest T2V/I2V + embedded `SolH3DWDHead` |
+| **pi-H3 1.5 4-Step DWD** | `minimax-h3-int4/minimax-h3-pih3-4step-dwd.asft` | `14.51 GiB` | High-quality 4-step T2V/I2V + embedded `SolH3DWDHead` |
+| **Ref2VA 4-Step AnyFlow2** | `minimax-h3-int4/minimax-h3-ref2va-4step-anyflow2.asft` | `13.56 GiB` | Subject-consistent Ref2VA video+audio |
 
 ---
 
@@ -71,14 +69,12 @@
 
 🎬 **[Watch All Timed On-Device Demo Videos on GitHub Pages → https://scsonic.github.io/android-tela/](https://scsonic.github.io/android-tela/)**
 
-| Demo / Model | Resolution | Frames | Steps | Backend & Attention | Decoder | Elapsed Time |
-| :--- | :---: | :---: | :---: | :--- | :--- | :---: |
-| `pi-H3 1.5` Coastal Ferrari | `512×320` | 22 | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **19m 18s** |
-| `pi-H3 1.5` Waterfall / Basketball / Cyberpunk / Car | `1376×768` | 22 | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **1h 36m 18s – 1h 38m 45s** |
-| `pi-H3 1.5` Surfing (Landscape 5s) | `960×544` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 20m 32s** (19,232s) |
-| `pi-H3 1.5` Basketball Dunk (Portrait 5s) | `544×960` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 20m 12s** (19,212s) |
-| `pi-H3 1.5` Cyberpunk Rain Chase (Portrait 5s) | `544×960` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **5h 19m 10s** (19,150s) |
-| `pi-H3 1.5` Coastal Ferrari (HD 5s) | `1376×768` | 124 (5s) | 2 | Hybrid NEON `i8mm` + Adreno OpenCL (`spark+sage`) | On-Device `SolH3DWDHead` | **16h 30m 26s** (59,426s) |
+| Demo / Model | Resolution | Frames | Steps | Format & Engine | Elapsed Time | Speedup vs SafeTensors |
+| :--- | :---: | :---: | :---: | :--- | :---: | :---: |
+| `pi-H3 1.5` Coastal Ferrari | `512×320` | 22 | 2 | **`.asft` Tri-Engine (NPU + Vulkan + CPU)** | **`6m 25s`** (`1.85–2.38s/layer`) | **`3.0×`** (vs `19m 18s`) |
+| `pi-H3 1.5` Car / Cyberpunk / Basketball / Waterfall (×4) | `1376×768` | 22 | 2 | **`.asft` Tri-Engine (NPU + Vulkan + CPU)** | **`41m 13s – 41m 22s`** (`15.5s/layer`) | **`2.35×`** (vs `1h 36m 58s`) |
+| `pi-H3 1.5` Coastal Ferrari (HD 5s) | `1376×768` | 124 (5s) | 2 | **`.asft` Tri-Engine (NPU + Vulkan + CPU)** | **`9h 02m 08s`** | **`1.83×`** (vs `16h 30m 26s`) |
+| `pi-H3 1.5` Surfing / Basketball / Cyberpunk (5s) | `960×544` / `544×960` | 124 (5s) | 2 | Legacy `.safetensors` Hybrid OpenCL+CPU | `5h 19m – 5h 20m` | baseline |
 
 ---
 

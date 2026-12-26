@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::printf("Loaded %d streaming %s DiT blocks (detected %s%s) | CPU=%d threads | OpenCL=%s\n",
-                dit.num_layers(), dit.is_tgpu() ? ".tgpu Coalesced SoA W4A16" : "W4A8",
+                dit.num_layers(), dit.is_tgpu() ? ".asft Coalesced SoA W4A8" : "W4A8",
                 dit.is_ref2va() ? "Ref2VA" : "FL2VA/pi-H3",
                 dit.has_dwd() ? " + embedded SolH3DWDHead" : "",
                 ThreadPool::global().num_threads(),

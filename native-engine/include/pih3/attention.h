@@ -17,7 +17,7 @@ struct AttentionConfig {
     int block_q = 64;
     int block_kv = 64;
     int dense_prefix_tokens = 0;  // Always-attended prefix tokens (TEXT + COND_VIDEO + AUDIO)
-    int spark_min_rows = 12288;   // Tela plan.h:42 — Spark only activates on long sequences (>= 12288 tokens)
+    int spark_min_rows = 24576;   // Tuned for Adreno 740 75/25 GPU+CPU Attention: beats CPU Spark up to ~16k tokens (960x544 5s), activates Spark at 1376x768 5s (~32k tokens)
     float spark_keep_ratio = 0.25f; // Top-K fraction of sparse video KV blocks to attend (0.15..0.35)
     int spark_min_blocks = 4;
     float sparge_pv_tau = 0.0f;   // SpargeAttn PV-Skip threshold (0 = off for dense accuracy)

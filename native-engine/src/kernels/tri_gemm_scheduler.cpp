@@ -95,8 +95,28 @@ TriSplit TriGemmScheduler::plan(LinearShapeId shape, int M) const {
     // Reserve >= 10% CPU capacity for Vulkan/QNN host dispatch, RingFeeder prefetch, and OS
     sp.cpu_threads = std::max(1, static_cast<int>(std::floor(total_cpu_threads_ * (1.0f - cpu_headroom_) + 1e-4f)));
 
+    // Optional fixed-ratio override for A/B sweeps: PIH3_TRI_RATIO="npu,gpu,cpu" (e.g. "1.0,0.0,0.0")
+    float r_npu = states_[static_cast<int>(shape)].r_npu;
+    float r_gpu = states_[static_cast<int>(shape)].r_gpu;
+    float r_cpu = states_[static_cast<int>(shape)].r_cpu;
+    bool fixed_override = false;
+    if (const char* env_r = std::getenv("PIH3_TRI_RATIO")) {
+        float rn = 0.0f, rg = 0.0f, rc = 0.0f;
+        if (std::sscanf(env_r, "%f,%f,%f", &rn, &rg, &rc) == 3) {
+            float s = rn + rg + rc;
+            if (s > 1e-5f) {
+                r_npu = has_npu_ ? (rn / s) : 0.0f;
+                r_gpu = has_vulkan_ ? (rg / s) : 0.0f;
+                r_cpu = rc / s;
+                fixed_override = true;
+            }
+        }
+    }
+
     if (M < 128 || (!has_npu_ && !has_vulkan_)) {
-        if (has_vulkan_ && M >= 32) {
+        if (has_npu_ && fixed_override && r_npu >= 0.99f) {
+            sp.m_npu = M;
+        } else if (has_vulkan_ && M >= 32) {
             sp.m_gpu = M;
         } else {
             sp.m_cpu = M;
@@ -104,26 +124,33 @@ TriSplit TriGemmScheduler::plan(LinearShapeId shape, int M) const {
         return sp;
     }
 
-    const auto& st = states_[static_cast<int>(shape)];
     int rem = M;
     constexpr int kTileM = QnnHtpRuntime::kTileM;
 
-    // 1. NPU slice (aligned to kTileM=512 Hexagon V73 HMX tiles)
-    if (has_npu_ && st.r_npu > 0.01f && rem >= kTileM) {
-        int want_npu = static_cast<int>(std::lround(M * st.r_npu));
-        // Round to nearest multiple of kTileM, clamped to [kTileM, rem]
+    // 1. NPU slice: supports 100% NPU (pads tail < 512 inside QnnHtpRuntime) or 512-aligned hybrid tiles
+    if (has_npu_ && r_npu >= 0.99f) {
+        sp.m_npu = M;
+        return sp;
+    }
+    if (has_npu_ && r_npu > 0.01f && rem >= kTileM) {
+        int want_npu = static_cast<int>(std::lround(M * r_npu));
         int tiles = std::max(1, (want_npu + kTileM / 2) / kTileM);
         sp.m_npu = std::min(rem / kTileM, tiles) * kTileM;
         rem -= sp.m_npu;
     }
 
     // 2. Vulkan GPU slice (aligned to 4-row M4N2 register tiles)
-    if (has_vulkan_ && st.r_gpu > 0.01f && rem > 0) {
-        const float denom = st.r_gpu + st.r_cpu * (1.0f - cpu_headroom_);
-        const float gpu_share = (denom > 1e-5f) ? (st.r_gpu / denom) : 1.0f;
-        int want_gpu = static_cast<int>(std::lround(rem * gpu_share));
-        sp.m_gpu = std::min(rem, want_gpu & ~3);
-        rem -= sp.m_gpu;
+    if (has_vulkan_ && r_gpu > 0.01f && rem > 0) {
+        if (r_cpu <= 0.005f) {
+            sp.m_gpu = rem; // GPU takes 100% of remaining rows (CPU=0)
+            rem = 0;
+        } else {
+            const float denom = r_gpu + r_cpu * (1.0f - cpu_headroom_);
+            const float gpu_share = (denom > 1e-5f) ? (r_gpu / denom) : 1.0f;
+            int want_gpu = static_cast<int>(std::lround(rem * gpu_share));
+            sp.m_gpu = std::min(rem, want_gpu & ~3);
+            rem -= sp.m_gpu;
+        }
     }
 
     // 3. Remaining rows go to ARM64 CPU SDOT/i8mm
@@ -549,7 +576,7 @@ bool QnnHtpRuntime::run_u8_rows(LinearShapeId shape,
                                 const std::uint8_t* a_u8, const float* a_scales, int m_rows,
                                 const std::uint8_t* q_packed, const std::uint16_t* w_scale_f16,
                                 int N, int K, float* y_out) {
-    if (!ready_ || !impl_ || m_rows <= 0 || (m_rows % kTileM) != 0) return false;
+    if (!ready_ || !impl_ || m_rows <= 0) return false;
     const int sid = static_cast<int>(shape);
     if (sid < 0 || sid >= 4) return false;
     const auto& sp = kSpecs[sid];
@@ -576,19 +603,26 @@ bool QnnHtpRuntime::run_u8_rows(LinearShapeId shape,
     const uint32_t b_bytes = static_cast<uint32_t>(static_cast<std::size_t>(K) * sp.N_tile);
     const uint32_t c_bytes = static_cast<uint32_t>(static_cast<std::size_t>(kTileM) * sp.N_tile);
     outs[0].v1.clientBuf = {impl_->scratch_c_u8.data(), c_bytes};
+    std::vector<uint8_t> pad_a;
 
     for (int mt = 0; mt < m_rows; mt += kTileM) {
-        ins[0].v1.clientBuf = {const_cast<uint8_t*>(a_u8 + static_cast<std::size_t>(mt) * K), a_bytes};
+        const int cur_m = std::min(kTileM, m_rows - mt);
+        if (cur_m == kTileM) {
+            ins[0].v1.clientBuf = {const_cast<uint8_t*>(a_u8 + static_cast<std::size_t>(mt) * K), a_bytes};
+        } else {
+            pad_a.assign(a_bytes, 128);
+            std::memcpy(pad_a.data(), a_u8 + static_cast<std::size_t>(mt) * K, static_cast<std::size_t>(cur_m) * K);
+            ins[0].v1.clientBuf = {pad_a.data(), a_bytes};
+        }
         for (int nt = 0; nt < num_tiles; ++nt) {
             ins[1].v1.clientBuf = {impl_->cached_b_tiles[nt].data(), b_bytes};
             if (impl_->api.graphExecute(impl_->graphs[sid], ins, 2, outs, 1, nullptr, nullptr) != QNN_SUCCESS) {
                 return false;
             }
-            // Dequantize U8 tile [kTileM, N_tile] -> FP32 y_out[mt..mt+kTileM, n_off..n_off+N_tile]
             const int n_off = nt * sp.N_tile;
             const uint8_t* c_ptr = impl_->scratch_c_u8.data();
             const float* bs = impl_->cached_b_scales.data() + n_off;
-            for (int m = 0; m < kTileM; ++m) {
+            for (int m = 0; m < cur_m; ++m) {
                 const float sa = a_scales[mt + m] * sc_out;
                 const uint8_t* cr = c_ptr + static_cast<std::size_t>(m) * sp.N_tile;
                 float* yr = y_out + static_cast<std::size_t>(mt + m) * N + n_off;

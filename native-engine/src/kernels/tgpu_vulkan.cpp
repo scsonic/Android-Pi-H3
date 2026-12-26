@@ -347,6 +347,10 @@ bool tgpu_vulkan_available() noexcept {
 }
 
 TgpuVkLinearHandle::TgpuVkLinearHandle(const std::uint8_t* layer_blob, const TgpuLinearDesc& desc) {
+    if (const char* env_r = std::getenv("PIH3_TRI_RATIO")) {
+        float rn = 0.0f, rg = 0.0f, rc = 0.0f;
+        if (std::sscanf(env_r, "%f,%f,%f", &rn, &rg, &rc) == 3 && rg <= 0.005f) return; // GPU disabled -> zero GPU upload!
+    }
     auto& rt = vk_rt();
     if (!rt.ensure_ready()) return;
     int slot = -1;

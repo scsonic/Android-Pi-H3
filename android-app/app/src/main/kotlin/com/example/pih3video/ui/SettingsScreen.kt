@@ -415,11 +415,22 @@ fun SettingsScreen(
                                 Text("pi-H3 4-Step .asft (14.5G)", style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        OutlinedButton(
-                            onClick = { viewModel.startModelDownload(HfModelPack.ASFT_REF2VA_4STEP_ANYFLOW2) },
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Ref2VA 4-Step AnyFlow2 .asft (13.6G)", style = MaterialTheme.typography.labelMedium)
+                            OutlinedButton(
+                                onClick = { viewModel.startModelDownload(HfModelPack.ASFT_REF2VA_4STEP_ANYFLOW2) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Ref2VA 4-Step .asft (13.6G)", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.startModelDownload(HfModelPack.TEXT_ENCODER_4B_CLIPPROJ_V31) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("4B->32B Text Enc (2.7G)", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                     if (downloadState.statusMessage.isNotEmpty()) {

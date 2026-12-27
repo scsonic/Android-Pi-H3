@@ -75,7 +75,9 @@ End-to-end **MiniMax-H3 / pi-H3 1.5 (33B, 50 layers, 2-step DWD)** `1376×768` 2
 ## Repository Layout
 
 - `minimax-h3-int4/` — Ready-to-run INT4 MiniMax-H3 `.asft` models for Android (`pi-H3 1.5 2-step DWD`, `4-step DWD`, `Ref2VA 4-step AnyFlow2`)
+- `text-encoder-4b-clipproj-v31/` — Lightweight `2.7 GB` **Qwen3-VL-4B + ClipProj v3.1** (`4B → 32B 5120-dim` single-shot text encoder, replaces the 67 GB 32B text encoder with verified cinema-grade fidelity!)
 - `converter/convert_to_asft.py` — Standalone Python converter from INT4 W4A8 SafeTensors → `.asft` v2
+- `converter/encode_prompt_4b_clipproj.py` — Single-shot CLI to encode any prompt into MiniMax-H3 `[L, 5120]` `.bin` embeddings in ~14s using `text-encoder-4b-clipproj-v31/`
 
 ### Usage (Convert Your Own Model)
 

@@ -31,6 +31,11 @@ enum class HfModelPack(val label: String, val sizeHint: String, val repoUrl: Str
         "MiniMax-H3 Ref2VA 4-Step AnyFlow2 (.asft)",
         "13.6 GB",
         "https://huggingface.co/evankuo/ASFT/resolve/main"
+    ),
+    TEXT_ENCODER_4B_CLIPPROJ_V31(
+        "Qwen3-VL-4B + ClipProj v3.1 (4B->32B Text Encoder)",
+        "2.7 GB",
+        "https://huggingface.co/evankuo/ASFT/resolve/main"
     )
 }
 
@@ -72,6 +77,12 @@ class ModelDownloadManager {
             listOf("minimax-h3-int4/minimax-h3-pih3-4step-dwd.asft" to "minimax-h3-pih3-4step-dwd.asft")
         HfModelPack.ASFT_REF2VA_4STEP_ANYFLOW2 ->
             listOf("minimax-h3-int4/minimax-h3-ref2va-4step-anyflow2.asft" to "minimax-h3-ref2va-4step-anyflow2.asft")
+        HfModelPack.TEXT_ENCODER_4B_CLIPPROJ_V31 ->
+            listOf(
+                "text-encoder-4b-clipproj-v31/qwen3_vl_4b_clipproj_v31_int4.mnn" to "qwen3_vl_4b_clipproj_v31_int4.mnn",
+                "text-encoder-4b-clipproj-v31/qwen3_vl_4b_clipproj_v31_int4.mnn.weight" to "qwen3_vl_4b_clipproj_v31_int4.mnn.weight",
+                "text-encoder-4b-clipproj-v31/tokenizer.txt" to "tokenizer.txt"
+            )
     }
 
     fun startDownload(pack: HfModelPack, targetDirPath: String, onFinished: () -> Unit) {

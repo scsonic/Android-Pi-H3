@@ -580,7 +580,7 @@ void H3StreamingDiT::run_dense_swiglu_swapped(const float* x, int M, int K, cons
                             sg[0] += x0[k] * wf_g; sg[1] += x1[k] * wf_g; sg[2] += x2[k] * wf_g; sg[3] += x3[k] * wf_g;
                         }
                         for (int i = 0; i < 4; ++i)
-                            y[static_cast<std::size_t>(m + i) * H + n] = (sg[i] / (1.0f + std::exp(-sg[i]))) * su[i];
+                            y[static_cast<std::size_t>(m + i) * H + n] = safe_silu(sg[i]) * su[i];
                         continue;
                     }
 #endif
@@ -588,7 +588,7 @@ void H3StreamingDiT::run_dense_swiglu_swapped(const float* x, int M, int K, cons
                         const float* xr = x + static_cast<std::size_t>(m + i) * K;
                         const float up = dot_f32_f16(xr, wu, K);
                         const float gate = dot_f32_f16(xr, wg, K);
-                        y[static_cast<std::size_t>(m + i) * H + n] = (gate / (1.0f + std::exp(-gate))) * up;
+                        y[static_cast<std::size_t>(m + i) * H + n] = safe_silu(gate) * up;
                     }
                 }
             }
@@ -609,7 +609,7 @@ void H3StreamingDiT::run_dense_swiglu_swapped(const float* x, int M, int K, cons
                             gate += xr[k] * read_elem_f32(w, g_off + k);
                         }
                     }
-                    y[static_cast<std::size_t>(m) * H + n] = (gate / (1.0f + std::exp(-gate))) * up;
+                    y[static_cast<std::size_t>(m) * H + n] = safe_silu(gate) * up;
                 }
             }
         }
@@ -798,7 +798,7 @@ void H3StreamingDiT::run_swiglu(const H3RunConfig& cfg, const float* x, int M,
                 float* dr = y + static_cast<std::size_t>(m) * H;
                 for (int h = 0; h < H; ++h) {
                     const float g = sr[h];
-                    dr[h] = (g / (1.0f + std::exp(-g))) * sr[h + H];
+                    dr[h] = safe_silu(g) * sr[h + H];
                 }
             }
         });
@@ -824,73 +824,141 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
 
     const int aligned_frames = align_h3_frames(cfg.frames);
     const int t_lat = h3_video_latent_t(aligned_frames);
-    const int h_tok = (cfg.height / 16) / 2;
-    const int w_tok = (cfg.width / 16) / 2;
-    const int video_tokens = t_lat * h_tok * w_tok;
+    const int full_h_tok = (cfg.height / 16) / 2;
+    const int full_w_tok = (cfg.width / 16) / 2;
+    const int full_video_tokens = t_lat * full_h_tok * full_w_tok;
     const int audio_tokens = cfg.enable_audio ? (2 * std::max(1, static_cast<int>(std::lround((aligned_frames / 24.0) * 40.0)))) : 0;
+    const int steps = std::max(1, cfg.steps);
 
     // CodecOPSD / PCRG reference-token pruning only when multi-reference (>=2 ref frames) Ref2VA is active;
     // single-frame I2VA & single-ref Ref2VA must preserve 100% of spatial condition tokens & 3D MMRoPE alignment.
-    std::vector<float> active_cond_latents = cond_latents;
-    int cond_tokens = static_cast<int>(cond_frame_indices.size()) * h_tok * w_tok;
+    std::vector<float> full_cond_latents = cond_latents;
+    int full_cond_tokens = static_cast<int>(cond_frame_indices.size()) * full_h_tok * full_w_tok;
+    bool pcrg_pruned = false;
     if (cfg.enable_codecopsd && !cond_latents.empty() && cond_frame_indices.size() >= 2 &&
         cfg.variant == ModelVariant::Ref2VA_4Step) {
         auto pcrg = codecopsd_pcrg_assign(cond_latents.data(), static_cast<int>(cond_frame_indices.size()),
-                                          h_tok, w_tok, kH3VideoPatchDim, cfg.pcrg_rho, cfg.pcrg_sigma);
-        cond_tokens = static_cast<int>(pcrg.kept_indices.size());
-        active_cond_latents.resize(static_cast<std::size_t>(cond_tokens) * kH3VideoPatchDim);
-        for (int i = 0; i < cond_tokens; ++i) {
-            std::memcpy(active_cond_latents.data() + static_cast<std::size_t>(i) * kH3VideoPatchDim,
+                                          full_h_tok, full_w_tok, kH3VideoPatchDim, cfg.pcrg_rho, cfg.pcrg_sigma);
+        full_cond_tokens = static_cast<int>(pcrg.kept_indices.size());
+        full_cond_latents.resize(static_cast<std::size_t>(full_cond_tokens) * kH3VideoPatchDim);
+        for (int i = 0; i < full_cond_tokens; ++i) {
+            std::memcpy(full_cond_latents.data() + static_cast<std::size_t>(i) * kH3VideoPatchDim,
                         cond_latents.data() + static_cast<std::size_t>(pcrg.kept_indices[i]) * kH3VideoPatchDim,
                         kH3VideoPatchDim * sizeof(float));
         }
+        pcrg_pruned = true;
     }
 
-    const int total_tokens = text_len + cond_tokens + audio_tokens + video_tokens;
-    const int steps = (cfg.steps <= 2) ? 2 : 4;
+    // Spectral Tracing coarse-to-fine stage plan (disabled if multi-ref PCRG pruned cond tokens)
+    const SpectralMode effective_spectral = pcrg_pruned ? SpectralMode::Off : cfg.spectral;
+    const auto spectral_stages = plan_spectral_stages(effective_spectral, steps, full_h_tok, full_w_tok,
+                                                      cfg.step_cache == StepCacheMode::LiteCa);
+    if (effective_spectral != SpectralMode::Off &&
+        (spectral_stages[0].h_tok != full_h_tok || spectral_stages[0].w_tok != full_w_tok)) {
+        std::printf("[Spectral] Enabled (%s): coarse %dx%d tok (%.0f%% tokens) -> full %dx%d tok\n",
+                    effective_spectral == SpectralMode::Speed ? "speed" : "on",
+                    spectral_stages[0].w_tok, spectral_stages[0].h_tok,
+                    100.0 * static_cast<double>(spectral_stages[0].h_tok * spectral_stages[0].w_tok) /
+                        static_cast<double>(full_h_tok * full_w_tok),
+                    full_w_tok, full_h_tok);
+    }
+
     // Exact Tela shifted_schedule (sampler.cu:389): AnyFlow 2.0 uses final_step_scale=0.6, pi-H3 uses 0.5
     const double final_scale = (vid_basis_a_ != nullptr) ? 0.6 : 0.5;
-    const double end_t = final_scale / (static_cast<double>(steps - 1) + final_scale);
+    const double end_t = final_scale / (static_cast<double>(std::max(1, steps - 1)) + final_scale);
 
-    // Row modality IDs: 0=VIDEO, 1=TEXT, 2=AUDIO, 3=COND_VIDEO(@max(t_v,0.999))
-    std::vector<int> row_mod(static_cast<std::size_t>(total_tokens), 0);
-    for (int i = 0; i < text_len; ++i) row_mod[i] = 1;
-    for (int i = 0; i < cond_tokens; ++i) row_mod[text_len + i] = 3;
-    for (int i = 0; i < audio_tokens; ++i) row_mod[text_len + cond_tokens + i] = 2;
-    for (int i = 0; i < video_tokens; ++i) row_mod[text_len + cond_tokens + audio_tokens + i] = 0;
-
-    std::vector<float> cos96, sin96;
-    compute_h3_mmrope(t_lat, h_tok, w_tok, audio_tokens, text_len, cond_frame_indices, cos96, sin96);
-
-    // Initialize video & audio Gaussian noise latents
-    std::vector<float> video_latent(static_cast<std::size_t>(video_tokens) * kH3VideoPatchDim);
+    // Initialize full-resolution video & audio Gaussian noise latents
+    std::vector<float> eps_full(static_cast<std::size_t>(full_video_tokens) * kH3VideoPatchDim);
     std::vector<float> audio_latent(static_cast<std::size_t>(std::max(1, audio_tokens)) * kH3AudioDim);
     std::mt19937 rng(cfg.seed >= 0 ? static_cast<std::uint32_t>(cfg.seed) : 42u);
     std::normal_distribution<float> nd(0.0f, 1.0f);
-    for (float& v : video_latent) v = nd(rng);
+    for (float& v : eps_full) v = nd(rng);
     for (float& a : audio_latent) a = nd(rng);
 
-    std::vector<float> hidden_fp32(static_cast<std::size_t>(total_tokens) * kH3Hidden, 0.0f);
-    std::vector<float> norm_buf(static_cast<std::size_t>(total_tokens) * kH3Hidden, 0.0f);
+    std::vector<float> video_latent;
+    if (spectral_stages[0].h_tok != full_h_tok || spectral_stages[0].w_tok != full_w_tok) {
+        shrink_video_latent_dct(eps_full.data(), t_lat, full_h_tok, full_w_tok,
+                                spectral_stages[0].h_tok, spectral_stages[0].w_tok,
+                                /*preserve_signal_amplitude=*/false, video_latent);
+    } else {
+        video_latent = eps_full;
+    }
 
     StepCacheState step_cache;
     step_cache.mode = cfg.step_cache;
     step_cache.tea_rel_l1_thresh = cfg.tea_rel_l1_thresh;
     step_cache.taylor_alpha = cfg.taylor_alpha;
 
+    int prev_h_tok = -1, prev_w_tok = -1;
+    int cur_h_tok = full_h_tok, cur_w_tok = full_w_tok;
+    int video_tokens = full_video_tokens;
+    int cond_tokens = full_cond_tokens;
+    int total_tokens = 0;
+    std::size_t audio_row_start = 0;
+    std::size_t video_row_start = 0;
+    std::vector<float> active_cond_latents;
+    std::vector<int> row_mod;
+    std::vector<float> cos96, sin96;
+    std::vector<float> hidden_fp32, norm_buf;
     AttentionConfig attn_cfg = cfg.attn;
-    attn_cfg.dense_prefix_tokens = text_len + cond_tokens + audio_tokens;
-
-    const std::size_t audio_row_start = static_cast<std::size_t>(text_len + cond_tokens);
-    const std::size_t video_row_start = static_cast<std::size_t>(text_len + cond_tokens + audio_tokens);
 
     for (int step = 0; step < steps; ++step) {
+        const auto& stg = spectral_stages[static_cast<std::size_t>(step)];
+        cur_h_tok = stg.h_tok;
+        cur_w_tok = stg.w_tok;
+
+        if (cur_h_tok != prev_h_tok || cur_w_tok != prev_w_tok) {
+            video_tokens = t_lat * cur_h_tok * cur_w_tok;
+            if (!pcrg_pruned && !full_cond_latents.empty() && !cond_frame_indices.empty()) {
+                cond_tokens = static_cast<int>(cond_frame_indices.size()) * cur_h_tok * cur_w_tok;
+                if (cur_h_tok != full_h_tok || cur_w_tok != full_w_tok) {
+                    shrink_video_latent_dct(full_cond_latents.data(), static_cast<int>(cond_frame_indices.size()),
+                                            full_h_tok, full_w_tok, cur_h_tok, cur_w_tok,
+                                            /*preserve_signal_amplitude=*/true, active_cond_latents);
+                } else {
+                    active_cond_latents = full_cond_latents;
+                }
+            } else {
+                cond_tokens = full_cond_tokens;
+                active_cond_latents = full_cond_latents;
+            }
+            total_tokens = text_len + cond_tokens + audio_tokens + video_tokens;
+            audio_row_start = static_cast<std::size_t>(text_len + cond_tokens);
+            video_row_start = static_cast<std::size_t>(text_len + cond_tokens + audio_tokens);
+            attn_cfg.dense_prefix_tokens = text_len + cond_tokens + audio_tokens;
+
+            row_mod.assign(static_cast<std::size_t>(total_tokens), 0);
+            for (int i = 0; i < text_len; ++i) row_mod[i] = 1;
+            for (int i = 0; i < cond_tokens; ++i) row_mod[text_len + i] = 3;
+            for (int i = 0; i < audio_tokens; ++i) row_mod[text_len + cond_tokens + i] = 2;
+            for (int i = 0; i < video_tokens; ++i) row_mod[text_len + cond_tokens + audio_tokens + i] = 0;
+
+            compute_h3_mmrope(t_lat, cur_h_tok, cur_w_tok, audio_tokens, text_len, cond_frame_indices, cos96, sin96);
+            hidden_fp32.assign(static_cast<std::size_t>(total_tokens) * kH3Hidden, 0.0f);
+            norm_buf.assign(static_cast<std::size_t>(total_tokens) * kH3Hidden, 0.0f);
+
+            if (prev_h_tok != -1) {
+                step_cache.reset();
+            }
+            prev_h_tok = cur_h_tok;
+            prev_w_tok = cur_w_tok;
+        }
+
         const float raw_t = (steps == 1) ? 1.0f : static_cast<float>(1.0 + (end_t - 1.0) * (static_cast<double>(step) / (steps - 1)));
         const float next_raw_t = (step == steps - 1) ? 0.0f : static_cast<float>(1.0 + (end_t - 1.0) * (static_cast<double>(step + 1) / (steps - 1)));
         // Tela plan/make.cpp:164 — Step 0 warmup is always dense even on long sequences!
         attn_cfg.force_dense = (step < std::max(1, static_cast<int>(std::ceil(steps * 0.2f))));
-        const float sigma_v = h3_flow_shift(raw_t, 12.0f);
-        const float sigma_v_next = h3_flow_shift(next_raw_t, 12.0f);
+        const float sigma_v_full = h3_flow_shift(raw_t, 12.0f);
+        const float sigma_v_next_full = h3_flow_shift(next_raw_t, 12.0f);
+        const bool next_grows = (step + 1 < steps) &&
+                                (spectral_stages[static_cast<std::size_t>(step + 1)].h_tok != cur_h_tok ||
+                                 spectral_stages[static_cast<std::size_t>(step + 1)].w_tok != cur_w_tok);
+        const float sigma_v = (stg.area_ratio_to_full > 1.001f)
+                                  ? spectral_align_sigma(sigma_v_full, 1.0f / stg.area_ratio_to_full)
+                                  : sigma_v_full;
+        const float sigma_v_next = (!next_grows && stg.area_ratio_to_full > 1.001f)
+                                       ? spectral_align_sigma(sigma_v_next_full, 1.0f / stg.area_ratio_to_full)
+                                       : sigma_v_next_full;
         const float dt_v = sigma_v - sigma_v_next;
         const float sigma_a = h3_flow_shift(raw_t, 3.0f);
         const float sigma_a_next = h3_flow_shift(next_raw_t, 3.0f);
@@ -982,7 +1050,7 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                     float* dr = rmid.data() + static_cast<std::size_t>(t) * kH3FfnDim;
                     for (int d = 0; d < kH3FfnDim; ++d) {
                         float g = sr[d];
-                        dr[d] = (g / (1.0f + std::exp(-g))) * sr[d + kH3FfnDim];
+                        dr[d] = safe_silu(g) * sr[d + kH3FfnDim];
                     }
                 }
                 run_dense_proj(rmid.data(), text_len, kH3FfnDim, rfc2, nullptr, ro.data());
@@ -1013,16 +1081,22 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                            hidden_fp32.data() + video_row_start * kH3Hidden);
         }
 
-        // TeaCache / TaylorSeer step skip (4-step pi-H3 & 4-step Ref2VA; never skips 2-step)
+        // Step-level cache skip (LiteCa / TeaCache / TaylorSeer; never skips 2-step or final step)
         if (step_cache.should_skip_step(step, steps, hidden_fp32.data(),
                                         std::min<std::size_t>(hidden_fp32.size(), 65536))) {
-            step_cache.forecast_denoised(hidden_fp32.data(), hidden_fp32.size());
+            step_cache.forecast_denoised(hidden_fp32.data(), hidden_fp32.size(), sigma_v);
             if (progress_cb) {
+                const char* cname = (step_cache.mode == StepCacheMode::LiteCa) ? "LiteCa TTC" : "TeaCache/TaylorSeer";
                 progress_cb({step + 1, steps, num_layers_, num_layers_, 0.0, "step_cache",
                              "Step " + std::to_string(step + 1) + "/" + std::to_string(steps) +
-                                 " forecasted via TeaCache/TaylorSeer (50 layers skipped!)"});
+                                 " forecasted via " + cname + " (50 layers skipped!)"});
             }
         } else {
+            // Snapshot hidden_in for LiteCa residual computation (R = hidden_out - hidden_in)
+            std::vector<float> liteca_hidden_in;
+            if (step_cache.mode == StepCacheMode::LiteCa) {
+                liteca_hidden_in = hidden_fp32;
+            }
             // 2. Async Double-Buffered RingFeeder across all 50 W4A8 DiT blocks
             RingFeeder ring(
                 num_layers_, cfg.ring_slots,
@@ -1272,8 +1346,10 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 }
             }
 
-            step_cache.record_step(hidden_fp32.data(), hidden_fp32.size(), hidden_fp32.data(),
-                                   std::min<std::size_t>(hidden_fp32.size(), 65536));
+            step_cache.record_step(liteca_hidden_in.empty() ? nullptr : liteca_hidden_in.data(),
+                                   hidden_fp32.data(), hidden_fp32.size(),
+                                   hidden_fp32.data(), std::min<std::size_t>(hidden_fp32.size(), 65536),
+                                   sigma_v);
         }
 
         // 3. FinalLayer AdaLN Norm + OutProj + Official Euler Flow Update
@@ -1321,8 +1397,38 @@ bool H3StreamingDiT::denoise(const H3RunConfig& cfg,
                 add_horizon_basis_branch(vid_norm.data(), video_tokens, kH3Hidden, kH3VideoPatchDim,
                                          vid_basis_a_, vid_basis_b_, sigma_v, sigma_v_next, 12.0f, v_vel.data());
             }
-            for (std::size_t i = 0; i < video_latent.size(); ++i) {
-                video_latent[i] += dt_v * v_vel[i];
+            if (next_grows) {
+                const auto& next_stg = spectral_stages[static_cast<std::size_t>(step + 1)];
+                // Recover clean x0_coarse = x_t + sigma_v * v_vel, 2D-DCT grow to next stage, re-noise at sigma_v_next!
+                std::vector<float> x0_coarse(video_latent.size());
+                for (std::size_t i = 0; i < video_latent.size(); ++i) {
+                    x0_coarse[i] = video_latent[i] + sigma_v * v_vel[i];
+                }
+                std::vector<float> x0_next;
+                grow_video_latent_dct(x0_coarse.data(), t_lat, cur_h_tok, cur_w_tok,
+                                      next_stg.h_tok, next_stg.w_tok,
+                                      /*preserve_signal_amplitude=*/true, x0_next);
+                std::vector<float> eps_next;
+                const float* eps_ptr = nullptr;
+                if (next_stg.h_tok == full_h_tok && next_stg.w_tok == full_w_tok) {
+                    eps_ptr = eps_full.data();
+                } else {
+                    shrink_video_latent_dct(eps_full.data(), t_lat, full_h_tok, full_w_tok,
+                                            next_stg.h_tok, next_stg.w_tok,
+                                            /*preserve_signal_amplitude=*/false, eps_next);
+                    eps_ptr = eps_next.data();
+                }
+                video_latent.resize(x0_next.size());
+                const float one_minus_s = 1.0f - sigma_v_next;
+                for (std::size_t i = 0; i < video_latent.size(); ++i) {
+                    video_latent[i] = one_minus_s * x0_next[i] + sigma_v_next * eps_ptr[i];
+                }
+                std::printf("[Spectral] Step %d -> %d: DCT-II grew video latent %dx%d -> %dx%d tok (sigma_next=%.4f)\n",
+                            step + 1, step + 2, cur_w_tok, cur_h_tok, next_stg.w_tok, next_stg.h_tok, sigma_v_next);
+            } else {
+                for (std::size_t i = 0; i < video_latent.size(); ++i) {
+                    video_latent[i] += dt_v * v_vel[i];
+                }
             }
         }
         if (final_aud_w_ && audio_tokens > 0) {

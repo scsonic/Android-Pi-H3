@@ -8,16 +8,19 @@ namespace pih3 {
 
 enum class StepCacheMode : std::uint8_t {
     Off,
-    TeaCache,   // Relative L1 threshold caching (effective on 4-step pi-H3 & 4-step Ref2VA)
-    TaylorSeer, // 2nd-order x0 forecast using prev & prev2 denoised states (Tela default alpha = -0.15)
+    TeaCache,   // Relative L1 threshold caching
+    TaylorSeer, // 2nd-order forecast using prev & prev2 states (Tela default alpha = -0.15)
+    LiteCa,     // Low-rank FP16 residual cache + tiny kxk ridge TTC solver (Tela LiteCa, works on 4-step+)
 };
 
-// TeaCache & TaylorSeer step-level accelerator (ported directly from sfumato-ai/tela plan/cache + dit_sampler)
+// TeaCache, TaylorSeer & LiteCa step-level accelerator (ported from sfumato-ai/tela)
 struct StepCacheState {
     StepCacheMode mode = StepCacheMode::Off;
     float tea_rel_l1_thresh = 0.15f;
     float taylor_alpha = -0.15f;
+    int liteca_max_rank = 3;
 
+    // TeaCache / TaylorSeer buffers
     std::vector<float> prev_denoised;
     std::vector<float> prev2_denoised;
     std::vector<float> prev_mod_input;
@@ -25,18 +28,31 @@ struct StepCacheState {
     bool has_prev = false;
     bool has_prev2 = false;
 
+    // LiteCa compact FP16 residual anchors (R_j = hidden_out - hidden_in) + 256-dim signatures
+    struct LiteCaAnchor {
+        std::vector<std::uint16_t> residual_f16;
+        std::vector<float> sig;
+        float sigma = 0.0f;
+    };
+    std::vector<LiteCaAnchor> liteca_anchors;
+    int consecutive_skips = 0;
+
     void reset();
 
+    // Build a compact 256-dim signature from hidden_in + current sigma for LiteCa ridge TTC.
+    static std::vector<float> make_liteca_signature(const float* hidden_in, std::size_t count, float sigma);
+
     // Returns true if current step can be skipped/forecasted without running the 50 DiT layers!
-    // Never skips step 0 or final step; safe for both 2-step (never skips) and 4-step (skips step 2/3).
+    // Never skips step 0 or final step; safe for 2-step (never skips), 4-step LiteCa (skips step 2), and 6+ steps.
     bool should_skip_step(int step, int total_steps, const float* current_mod_input, std::size_t mod_count);
 
-    // Populate `denoised_out` via TeaCache copy or TaylorSeer 2nd-order extrapolation:
-    //   x0_forecast = prev + (1 + alpha) * (prev - prev2)  [or Tela damped Taylor step]
-    void forecast_denoised(float* denoised_out, std::size_t count) const;
+    // Populate `denoised_out` via TeaCache/TaylorSeer or LiteCa TTC residual forecast:
+    //   LiteCa: hidden_out = hidden_in + sum_j w_j * R_j, where (G + lambda*I) w = b
+    void forecast_denoised(float* hidden_in_out, std::size_t count, float sigma = 0.0f) const;
 
-    // Record a freshly computed DiT step output
-    void record_step(const float* denoised, std::size_t count, const float* mod_input, std::size_t mod_count);
+    // Record a freshly computed DiT step output (for LiteCa, pass both hidden_in and hidden_out!)
+    void record_step(const float* hidden_in, const float* hidden_out, std::size_t count,
+                     const float* mod_input, std::size_t mod_count, float sigma = 0.0f);
 };
 
 // CodecOPSD / PCRG reference-token pruning (ported from sfumato-ai/tela models/h3/codecopsd)

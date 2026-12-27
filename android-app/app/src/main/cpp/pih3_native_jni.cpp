@@ -52,7 +52,7 @@ Java_com_example_pih3video_engine_TelaNativeEngine_nativeRunStreamingDiT(
     jint variantId,     // 0=PiH3_2Step, 1=PiH3_4Step, 2=Ref2VA_4Step
     jint backendId,     // 0=NeonI8mm, 1=OpenCL, 2=HybridHetero
     jint attnModeId,    // 0=Flash2, 1=SageInt8, 2=SparkSparse, 3=SparkSage
-    jint stepCacheId,   // 0=Off, 1=TeaCache, 2=TaylorSeer
+    jint stepCacheId,   // 0=Off, 1=TeaCache, 2=TaylorSeer, 3=LiteCa
     jboolean enableCodecOpsd,
     jint width,
     jint height,
@@ -82,6 +82,10 @@ Java_com_example_pih3video_engine_TelaNativeEngine_nativeRunStreamingDiT(
         cfg.backend = static_cast<pih3::ComputeBackend>(backendId);
         cfg.attn.mode = static_cast<pih3::AttnMode>(attnModeId);
         cfg.step_cache = static_cast<pih3::StepCacheMode>(stepCacheId);
+        // Enable balanced Spectral Tracing (0.75x -> 1.0x 2D DCT-II) automatically for long 5s or HD videos
+        cfg.spectral = (frames >= 60 || (width * height >= 960 * 544))
+                           ? pih3::SpectralMode::On
+                           : pih3::SpectralMode::Off;
         cfg.enable_codecopsd = (enableCodecOpsd == JNI_TRUE);
         cfg.width = width;
         cfg.height = height;

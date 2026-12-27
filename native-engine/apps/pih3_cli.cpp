@@ -21,7 +21,8 @@ static void print_usage() {
         "  --variant  pih3-2step | pih3-4step | ref2va-4step  (default: pih3-2step)\n"
         "  --backend  neon | opencl | hybrid                  (default: neon)\n"
         "  --attn     flash2 | sage | spark | spark+sage      (default: spark+sage)\n"
-        "  --cache    off | tea | taylor                      (default: off for 2step, taylor for 4step)\n"
+        "  --cache    off | tea | taylor | liteca             (default: off for 2step, liteca for 4step)\n"
+        "  --spectral off | on | speed                        (Spectral Tracing 2D DCT-II coarse-to-fine, default: off)\n"
         "  --codecopsd on | off                               (default: on)\n"
         "  --size     WxH                                     (default: 384x512)\n"
         "  --frames   N                                       (default: 22)\n"
@@ -69,7 +70,13 @@ int main(int argc, char** argv) {
             std::string c = next();
             if (c == "tea") cfg.step_cache = StepCacheMode::TeaCache;
             else if (c == "taylor") cfg.step_cache = StepCacheMode::TaylorSeer;
+            else if (c == "liteca") cfg.step_cache = StepCacheMode::LiteCa;
             else cfg.step_cache = StepCacheMode::Off;
+        } else if (a == "--spectral") {
+            std::string sp = next();
+            if (sp == "on") cfg.spectral = SpectralMode::On;
+            else if (sp == "speed") cfg.spectral = SpectralMode::Speed;
+            else cfg.spectral = SpectralMode::Off;
         } else if (a == "--codecopsd") {
             cfg.enable_codecopsd = (next() != "off");
         } else if (a == "--size") {
@@ -104,7 +111,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!cache_explicit && cfg.steps >= 4) {
-        cfg.step_cache = StepCacheMode::TaylorSeer;
+        cfg.step_cache = StepCacheMode::LiteCa;
     }
 
     std::printf("Loading Tela W4A8 checkpoint: %s%s%s\n", ckpt.c_str(),

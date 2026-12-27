@@ -69,4 +69,11 @@ constexpr std::size_t round_up(std::size_t v, std::size_t align) noexcept {
     return (v + align - 1) & ~(align - 1);
 }
 
+// Overflow-safe SiLU under -ffast-math: avoids exp(-g)=+Inf -> NaN when g < -88.7f (e.g., Layer 50 outliers)
+inline float safe_silu(float g) noexcept {
+    if (g < -60.0f) return 0.0f;
+    if (g > 60.0f) return g;
+    return g / (1.0f + std::exp(-g));
+}
+
 } // namespace pih3

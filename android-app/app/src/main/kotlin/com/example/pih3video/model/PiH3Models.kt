@@ -68,6 +68,7 @@ enum class TelaAttentionMode(val id: Int, val label: String) {
 
 @Serializable
 enum class TelaStepCacheMode(val id: Int, val label: String) {
+    LITECA(3, "LiteCa TTC (4+ Steps, Recommended)"),
     TAYLORSEER(2, "TaylorSeer (5+ Steps)"),
     TEACACHE(1, "TeaCache (5+ Steps)"),
     OFF(0, "Off")
@@ -118,7 +119,7 @@ data class AppSettings(
     val telaVariant: TelaModelVariant = TelaModelVariant.PI_H3_4STEP,
     val telaBackend: TelaComputeBackend = TelaComputeBackend.HYBRID,
     val telaAttention: TelaAttentionMode = TelaAttentionMode.SPARK_SAGE,
-    val telaStepCache: TelaStepCacheMode = TelaStepCacheMode.TAYLORSEER,
+    val telaStepCache: TelaStepCacheMode = TelaStepCacheMode.LITECA,
     val enableCodecOpsd: Boolean = true
 ) {
     val activePeakTflops: Double

@@ -321,7 +321,7 @@ inline void dot_w4a8_group_4m(const std::int8_t* __restrict__ qx0,
 }
 
 inline float silu(float v) noexcept {
-    return v / (1.0f + std::exp(-v));
+    return safe_silu(v);
 }
 
 } // namespace

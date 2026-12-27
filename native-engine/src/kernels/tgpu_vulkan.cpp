@@ -759,7 +759,7 @@ bool tgpu_w4a8_swiglu_vulkan_hybrid(const float* x_f32, int M,
             float* dr = y_f32 + static_cast<std::size_t>(m) * H;
             for (int d = 0; d < H; ++d) {
                 const float g = sr[d];
-                dr[d] = (g / (1.0f + std::exp(-g))) * sr[d + H];
+                dr[d] = safe_silu(g) * sr[d + H];
             }
         }
     });

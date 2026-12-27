@@ -531,7 +531,7 @@ int SolH3DwdDecoder::decode_to_ppm(const std::vector<float>& video_features,
                     float* dr = ff1.data() + static_cast<std::size_t>(r) * 8192;
                     for (int d = 0; d < 8192; ++d) {
                         const float g = sr[d];
-                        dr[d] = (g / (1.0f + std::exp(-g))) * sr[d + 8192];
+                        dr[d] = safe_silu(g) * sr[d + 8192];
                     }
                 }
             });

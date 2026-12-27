@@ -48,6 +48,7 @@ object TelaNativeEngine {
         OFF(0, "Off"),
         TEACACHE(1, "TeaCache (5+ Steps)"),
         TAYLORSEER(2, "TaylorSeer (5+ Steps)"),
+        LITECA(3, "LiteCa TTC (4+ Steps)"),
     }
 
     fun interface ProgressListener {

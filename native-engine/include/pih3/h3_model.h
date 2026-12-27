@@ -4,6 +4,7 @@
 #include "pih3/cache_plan.h"
 #include "pih3/dtypes.h"
 #include "pih3/safetensors.h"
+#include "pih3/spectral_trace.h"
 #include "pih3/tgpu_format.h"
 #include "pih3/w4a8.h"
 
@@ -31,6 +32,7 @@ struct H3RunConfig {
     ComputeBackend backend = ComputeBackend::NeonI8mm;
     AttentionConfig attn{};
     StepCacheMode step_cache = StepCacheMode::Off;
+    SpectralMode spectral = SpectralMode::Off;
     float tea_rel_l1_thresh = 0.15f;
     float taylor_alpha = -0.15f;
     bool enable_codecopsd = true; // Active for Ref2VA / I2VA reference token pruning

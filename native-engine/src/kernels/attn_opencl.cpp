@@ -51,31 +51,34 @@ __kernel void attn_qk_m4n2(
     __global const half4* kp0 = KT_h4 + h_base + (size_t)k0;
     __global const half4* kp1 = KT_h4 + h_base + (size_t)min(k1, N - 1);
 
-    half4 a0 = (half4)(0.0h), a1 = (half4)(0.0h), a2 = (half4)(0.0h), a3 = (half4)(0.0h);
-    half4 b0 = (half4)(0.0h), b1 = (half4)(0.0h), b2 = (half4)(0.0h), b3 = (half4)(0.0h);
+    float4 a0 = (float4)(0.0f), a1 = (float4)(0.0f), a2 = (float4)(0.0f), a3 = (float4)(0.0f);
+    float4 b0 = (float4)(0.0f), b1 = (float4)(0.0f), b2 = (float4)(0.0f), b3 = (float4)(0.0f);
 
     for (int d4 = 0; d4 < 32; ++d4) {
-        const half4 kv0 = kp0[(size_t)d4 * (size_t)N];
-        const half4 kv1 = kp1[(size_t)d4 * (size_t)N];
-        const half4 qv0 = qr0[d4], qv1 = qr1[d4], qv2 = qr2[d4], qv3 = qr3[d4];
+        const float4 kv0 = convert_float4(kp0[(size_t)d4 * (size_t)N]);
+        const float4 kv1 = convert_float4(kp1[(size_t)d4 * (size_t)N]);
+        const float4 qv0 = convert_float4(qr0[d4]);
+        const float4 qv1 = convert_float4(qr1[d4]);
+        const float4 qv2 = convert_float4(qr2[d4]);
+        const float4 qv3 = convert_float4(qr3[d4]);
         a0 = mad(qv0, kv0, a0); a1 = mad(qv1, kv0, a1); a2 = mad(qv2, kv0, a2); a3 = mad(qv3, kv0, a3);
         b0 = mad(qv0, kv1, b0); b1 = mad(qv1, kv1, b1); b2 = mad(qv2, kv1, b2); b3 = mad(qv3, kv1, b3);
     }
 
     const size_t s_base = (size_t)h * (size_t)BQ * (size_t)N;
-    S[s_base + (size_t)q_loc * N + k0] = ((float)a0.x + (float)a0.y + (float)a0.z + (float)a0.w) * inv_sqrt_d;
-    if (k1 < N) S[s_base + (size_t)q_loc * N + k1] = ((float)b0.x + (float)b0.y + (float)b0.z + (float)b0.w) * inv_sqrt_d;
+    S[s_base + (size_t)q_loc * N + k0] = (a0.x + a0.y + a0.z + a0.w) * inv_sqrt_d;
+    if (k1 < N) S[s_base + (size_t)q_loc * N + k1] = (b0.x + b0.y + b0.z + b0.w) * inv_sqrt_d;
     if (q_loc + 1 < cur_q) {
-        S[s_base + (size_t)(q_loc + 1) * N + k0] = ((float)a1.x + (float)a1.y + (float)a1.z + (float)a1.w) * inv_sqrt_d;
-        if (k1 < N) S[s_base + (size_t)(q_loc + 1) * N + k1] = ((float)b1.x + (float)b1.y + (float)b1.z + (float)b1.w) * inv_sqrt_d;
+        S[s_base + (size_t)(q_loc + 1) * N + k0] = (a1.x + a1.y + a1.z + a1.w) * inv_sqrt_d;
+        if (k1 < N) S[s_base + (size_t)(q_loc + 1) * N + k1] = (b1.x + b1.y + b1.z + b1.w) * inv_sqrt_d;
     }
     if (q_loc + 2 < cur_q) {
-        S[s_base + (size_t)(q_loc + 2) * N + k0] = ((float)a2.x + (float)a2.y + (float)a2.z + (float)a2.w) * inv_sqrt_d;
-        if (k1 < N) S[s_base + (size_t)(q_loc + 2) * N + k1] = ((float)b2.x + (float)b2.y + (float)b2.z + (float)b2.w) * inv_sqrt_d;
+        S[s_base + (size_t)(q_loc + 2) * N + k0] = (a2.x + a2.y + a2.z + a2.w) * inv_sqrt_d;
+        if (k1 < N) S[s_base + (size_t)(q_loc + 2) * N + k1] = (b2.x + b2.y + b2.z + b2.w) * inv_sqrt_d;
     }
     if (q_loc + 3 < cur_q) {
-        S[s_base + (size_t)(q_loc + 3) * N + k0] = ((float)a3.x + (float)a3.y + (float)a3.z + (float)a3.w) * inv_sqrt_d;
-        if (k1 < N) S[s_base + (size_t)(q_loc + 3) * N + k1] = ((float)b3.x + (float)b3.y + (float)b3.z + (float)b3.w) * inv_sqrt_d;
+        S[s_base + (size_t)(q_loc + 3) * N + k0] = (a3.x + a3.y + a3.z + a3.w) * inv_sqrt_d;
+        if (k1 < N) S[s_base + (size_t)(q_loc + 3) * N + k1] = (b3.x + b3.y + b3.z + b3.w) * inv_sqrt_d;
     }
 }
 
@@ -152,42 +155,42 @@ __kernel void attn_pv_m4d2_fp16(
     const size_t h_base = (size_t)h * (size_t)N * 64;
     __global const half2* vp = V_h2 + h_base + d2;
 
-    half2 o0 = (half2)(0.0h), o1 = (half2)(0.0h), o2 = (half2)(0.0h), o3 = (half2)(0.0h);
+    float2 o0 = (float2)(0.0f), o1 = (float2)(0.0f), o2 = (float2)(0.0f), o3 = (float2)(0.0f);
     int k = 0;
     for (; k + 4 <= N; k += 4) {
-        const half2 v0 = vp[(size_t)(k + 0) * 64];
-        const half2 v1 = vp[(size_t)(k + 1) * 64];
-        const half2 v2 = vp[(size_t)(k + 2) * 64];
-        const half2 v3 = vp[(size_t)(k + 3) * 64];
+        const float2 v0 = convert_float2(vp[(size_t)(k + 0) * 64]);
+        const float2 v1 = convert_float2(vp[(size_t)(k + 1) * 64]);
+        const float2 v2 = convert_float2(vp[(size_t)(k + 2) * 64]);
+        const float2 v3 = convert_float2(vp[(size_t)(k + 3) * 64]);
 
-        const half4 p0 = vload4(0, pr0 + k);
-        o0 = mad((half2)(p0.x), v0, o0); o0 = mad((half2)(p0.y), v1, o0);
-        o0 = mad((half2)(p0.z), v2, o0); o0 = mad((half2)(p0.w), v3, o0);
+        const float4 p0 = convert_float4(vload4(0, pr0 + k));
+        o0 = mad((float2)(p0.x), v0, o0); o0 = mad((float2)(p0.y), v1, o0);
+        o0 = mad((float2)(p0.z), v2, o0); o0 = mad((float2)(p0.w), v3, o0);
 
-        const half4 p1 = vload4(0, pr1 + k);
-        o1 = mad((half2)(p1.x), v0, o1); o1 = mad((half2)(p1.y), v1, o1);
-        o1 = mad((half2)(p1.z), v2, o1); o1 = mad((half2)(p1.w), v3, o1);
+        const float4 p1 = convert_float4(vload4(0, pr1 + k));
+        o1 = mad((float2)(p1.x), v0, o1); o1 = mad((float2)(p1.y), v1, o1);
+        o1 = mad((float2)(p1.z), v2, o1); o1 = mad((float2)(p1.w), v3, o1);
 
-        const half4 p2 = vload4(0, pr2 + k);
-        o2 = mad((half2)(p2.x), v0, o2); o2 = mad((half2)(p2.y), v1, o2);
-        o2 = mad((half2)(p2.z), v2, o2); o2 = mad((half2)(p2.w), v3, o2);
+        const float4 p2 = convert_float4(vload4(0, pr2 + k));
+        o2 = mad((float2)(p2.x), v0, o2); o2 = mad((float2)(p2.y), v1, o2);
+        o2 = mad((float2)(p2.z), v2, o2); o2 = mad((float2)(p2.w), v3, o2);
 
-        const half4 p3 = vload4(0, pr3 + k);
-        o3 = mad((half2)(p3.x), v0, o3); o3 = mad((half2)(p3.y), v1, o3);
-        o3 = mad((half2)(p3.z), v2, o3); o3 = mad((half2)(p3.w), v3, o3);
+        const float4 p3 = convert_float4(vload4(0, pr3 + k));
+        o3 = mad((float2)(p3.x), v0, o3); o3 = mad((float2)(p3.y), v1, o3);
+        o3 = mad((float2)(p3.z), v2, o3); o3 = mad((float2)(p3.w), v3, o3);
     }
     for (; k < N; ++k) {
-        const half2 vv = vp[(size_t)k * 64];
-        o0 = mad((half2)(pr0[k]), vv, o0);
-        o1 = mad((half2)(pr1[k]), vv, o1);
-        o2 = mad((half2)(pr2[k]), vv, o2);
-        o3 = mad((half2)(pr3[k]), vv, o3);
+        const float2 vv = convert_float2(vp[(size_t)k * 64]);
+        o0 = mad((float2)((float)pr0[k]), vv, o0);
+        o1 = mad((float2)((float)pr1[k]), vv, o1);
+        o2 = mad((float2)((float)pr2[k]), vv, o2);
+        o3 = mad((float2)((float)pr3[k]), vv, o3);
     }
 
-    Out_f2[h_base + (size_t)(q0 + q_loc) * 64 + d2] = convert_float2(o0);
-    if (q_loc + 1 < cur_q) Out_f2[h_base + (size_t)(q0 + q_loc + 1) * 64 + d2] = convert_float2(o1);
-    if (q_loc + 2 < cur_q) Out_f2[h_base + (size_t)(q0 + q_loc + 2) * 64 + d2] = convert_float2(o2);
-    if (q_loc + 3 < cur_q) Out_f2[h_base + (size_t)(q0 + q_loc + 3) * 64 + d2] = convert_float2(o3);
+    Out_f2[h_base + (size_t)(q0 + q_loc) * 64 + d2] = o0;
+    if (q_loc + 1 < cur_q) Out_f2[h_base + (size_t)(q0 + q_loc + 1) * 64 + d2] = o1;
+    if (q_loc + 2 < cur_q) Out_f2[h_base + (size_t)(q0 + q_loc + 2) * 64 + d2] = o2;
+    if (q_loc + 3 < cur_q) Out_f2[h_base + (size_t)(q0 + q_loc + 3) * 64 + d2] = o3;
 }
 )CLC";
 
@@ -215,16 +218,21 @@ AttnClKernels& attn_cl() {
 }
 
 void convert_f32_to_f16_buf(const float* src, fp16_t* dst, std::size_t n) {
-    // Single-threaded NEON so attention_opencl never contends with ThreadPool::global() during hybrid CPU+GPU Attention!
+    // Single-threaded NEON with finite FP16 clamping [-65504, 65504] so outlier V/Q/K channels never become Inf -> 0*Inf=NaN!
     std::size_t i = 0;
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
     __fp16* dp = reinterpret_cast<__fp16*>(dst);
+    const float32x4_t vmax = vdupq_n_f32(65504.0f);
+    const float32x4_t vmin = vdupq_n_f32(-65504.0f);
     for (; i + 8 <= n; i += 8) {
-        float16x4_t lo = vcvt_f16_f32(vld1q_f32(src + i));
-        float16x4_t hi = vcvt_f16_f32(vld1q_f32(src + i + 4));
-        vst1q_f16(dp + i, vcombine_f16(lo, hi));
+        float32x4_t v0 = vmaxq_f32(vminq_f32(vld1q_f32(src + i), vmax), vmin);
+        float32x4_t v1 = vmaxq_f32(vminq_f32(vld1q_f32(src + i + 4), vmax), vmin);
+        vst1q_f16(dp + i, vcombine_f16(vcvt_f16_f32(v0), vcvt_f16_f32(v1)));
     }
-    for (; i < n; ++i) dp[i] = static_cast<__fp16>(src[i]);
+    for (; i < n; ++i) {
+        float v = std::max(-65504.0f, std::min(65504.0f, src[i]));
+        dp[i] = static_cast<__fp16>(v);
+    }
 #else
     for (; i < n; ++i) dst[i] = f32_to_fp16(src[i]);
 #endif
@@ -275,7 +283,8 @@ bool attention_opencl(const float* Q, const float* K, const float* V, float* Out
                 for (int d4 = 0; d4 < 32; ++d4) {
                     fp16_t* dst = kt + (static_cast<std::size_t>(d4) * seq_len + n) * 4;
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-                    vst1_f16(reinterpret_cast<__fp16*>(dst), vcvt_f16_f32(vld1q_f32(row + d4 * 4)));
+                    const float32x4_t kv = vmaxq_f32(vminq_f32(vld1q_f32(row + d4 * 4), vdupq_n_f32(65504.0f)), vdupq_n_f32(-65504.0f));
+                    vst1_f16(reinterpret_cast<__fp16*>(dst), vcvt_f16_f32(kv));
 #else
                     for (int j = 0; j < 4; ++j) dst[j] = f32_to_fp16(row[d4 * 4 + j]);
 #endif

@@ -13,8 +13,8 @@ android {
     applicationId = "com.scsonic.tela"
     minSdk = 29
     targetSdk = 36
-    versionCode = 5
-    versionName = "0.4.1"
+    versionCode = 6
+    versionName = "0.4.2"
 
     ndk {
       abiFilters += listOf("arm64-v8a")
@@ -22,7 +22,7 @@ android {
     externalNativeBuild {
       cmake {
         cppFlags += listOf("-std=c++17", "-O3")
-        arguments += listOf("-DANDROID_STL=c++_shared")
+        arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
       }
     }
   }
@@ -75,7 +75,7 @@ android {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
     jniLibs {
-      useLegacyPackaging = true
+      useLegacyPackaging = false
     }
   }
 }

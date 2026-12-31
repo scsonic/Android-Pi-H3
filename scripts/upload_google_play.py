@@ -18,13 +18,12 @@ def main():
     ap.add_argument("--icon", help="512x512 PNG icon")
     ap.add_argument("--feature", help="1024x500 PNG feature graphic")
     ap.add_argument("--screenshots", nargs="*", default=[], help="Phone screenshot PNGs")
-    ap.add_argument("--version-name", default="0.4.0")
+    ap.add_argument("--version-name", default="0.4.1")
     ap.add_argument(
         "--notes",
         default=(
-            "v0.4.0 arm64-v8a release: On-device MiniMax-H3 / pi-H3 1.5 video generation with "
-            "ASFT 4KB-aligned layer streaming, Tri-Engine Hexagon NPU + Vulkan 1.3 W4A8 + ARM64 SDOT, "
-            "LiteCa TTC step caching, Spectral Tracing 2D DCT-II diffusion, and SolH3DWDHead RGB decoding."
+            "v0.4.1 arm64-v8a release: Added About & Open-Source Credits page linking sfumato-ai/tela, "
+            "MiniMax-H3, pi-H3 1.5 (2-Step & 4-Step), scsonic/android-tela, and evankuo/ASFT."
         ),
     )
     args = ap.parse_args()
@@ -53,33 +52,46 @@ def main():
         "en-US": {
             "language": "en-US",
             "title": "Android Tela",
-            "shortDescription": "On-device AI video generation (MiniMax-H3 / pi-H3) with ASFT streaming.",
+            "shortDescription": "On-device AI video generation (Tela, MiniMax-H3, pi-H3 2-Step) via ASFT.",
             "fullDescription": (
-                "Android Tela brings bare-metal on-device AI video generation directly to Android smartphones using "
-                "MiniMax-H3 / pi-H3 1.5 (2-step, 4-step, and Ref2VA 4-step) with ASFT (Android SafeTensors) "
-                "4KB-aligned layer-by-layer streaming so 50-layer DiT models run smoothly without exhausting phone RAM.\n\n"
+                "Android Tela is an on-device Android video generation studio inspired by sfumato-ai/tela, "
+                "bringing MiniMax-H3 and pi-H3 1.5 (2-Step, 4-Step, and Ref2VA 4-Step) directly to Android smartphones "
+                "using ASFT (Android SafeTensors) 4KB-aligned layer-by-layer streaming so 50-layer DiT models run smoothly "
+                "without exhausting mobile RAM.\n\n"
                 "Key Features:\n"
-                "- 100% On-Device Video Generation: Text-to-Video (T2V), Image-to-Video (I2V), and Reference-to-Video (Ref2VA)\n"
+                "- 100% On-Device Video + Audio Generation: T2VA, I2VA, FL2VA, and Ref2VA\n"
+                "- Supports MiniMax-H3, pi-H3 2-Step & 4-Step distilled models, and SolH3DWDHead RGB decoding\n"
                 "- ASFT Layer-by-Layer Streaming: Double-buffered RingFeeder keeps peak RAM flat across 50 DiT layers\n"
-                "- Heterogeneous Tri-Engine Acceleration: Qualcomm Hexagon NPU (QNN HTP) + Adreno Vulkan 1.3 W4A8 + OpenCL + ARM64 NEON i8mm/SDOT\n"
-                "- LiteCa TTC Step Caching & Spectral Tracing 2D DCT-II coarse-to-fine diffusion for faster 5-second & 4-step videos\n"
-                "- Spark Sparse + SageAttention INT8 + PV-Skip attention kernels\n"
-                "- Built-in SolH3DWDHead RGB decoder, prompt embedding cache, task queue, and Hugging Face model downloader"
+                "- Tri-Engine Heterogeneous Acceleration: Qualcomm Hexagon NPU (QNN HTP) + Vulkan 1.3 W4A8 + OpenCL + ARM64 NEON i8mm/SDOT\n"
+                "- LiteCa TTC Step Caching, Spectral Tracing 2D DCT-II diffusion, and Spark + SageAttention INT8\n\n"
+                "Open-Source Credits & Links:\n"
+                "- Tela Engine (upstream): https://github.com/sfumato-ai/tela\n"
+                "- MiniMax-H3 INT4: https://huggingface.co/sfumato-ai/MiniMax-H3-INT4\n"
+                "- pi-H3 2-Step / 4-Step: https://huggingface.co/sfumato-ai/pi-H3\n"
+                "- Android Tela GitHub: https://github.com/scsonic/android-tela\n"
+                "- ASFT Models & Format: https://huggingface.co/evankuo/ASFT"
             ),
         },
         "zh-TW": {
             "language": "zh-TW",
             "title": "Android Tela - 本機 AI 影片生成",
-            "shortDescription": "手機離線 AI 影片生成（MiniMax-H3 / pi-H3），支援 ASFT 分層串流與三引擎加速。",
+            "shortDescription": "基於 Tela、MiniMax-H3 與 pi-H3 2-Step 的手機離線 AI 影片生成（ASFT 串流）。",
             "fullDescription": (
-                "Android Tela 將 MiniMax-H3 / pi-H3 1.5（2-step、4-step 與 Ref2VA 4-step）帶到 Android 手機本機離線運算，"
-                "採用專為行動端設計的 ASFT 4KB 對齊逐層串流容器，讓 50 層大型 DiT 模型在手機上穩定執行不爆 RAM。\n\n"
+                "Android Tela 是參考開源專案 sfumato-ai/tela 打造的 Android 手機本機離線 AI 影片生成應用，"
+                "完整支援 MiniMax-H3 與 pi-H3 1.5（pi-H3 2-Step、4-Step 與 Ref2VA 4-Step），並採用專為行動端設計的 "
+                "ASFT 4KB 對齊逐層串流容器，讓 50 層大型 DiT 模型在手機上穩定執行不爆 RAM。\n\n"
                 "主要特色：\n"
-                "- 100% 手機端離線影片生成：支援文生影片 (T2V)、圖生影片 (I2V) 與參考圖生影片 (Ref2VA)\n"
-                "- ASFT 逐層串流與雙緩衝 RingFeeder：峰值記憶體維持低水位，不隨模型總容量暴漲\n"
+                "- 100% 手機端離線影片與音訊生成：支援文生影片 (T2VA)、圖生影片 (I2VA)、首尾幀 (FL2VA) 與參考圖 (Ref2VA)\n"
+                "- 支援 MiniMax-H3、pi-H3 2-Step / 4-Step 蒸餾模型與 SolH3DWDHead 直接解碼\n"
+                "- ASFT 逐層串流與雙緩衝 RingFeeder：峰值記憶體維持低水位\n"
                 "- 異質三引擎加速：整合 Qualcomm Hexagon NPU (QNN HTP)、Vulkan 1.3 W4A8、OpenCL 與 ARM64 NEON i8mm/SDOT\n"
-                "- LiteCa TTC 殘差步數快取與 Spectral Tracing 2D DCT-II 粗到細擴散，大幅加速 5 秒長片與 4 步生成\n"
-                "- 內建 Spark Sparse + SageAttention INT8 注意力加速、SolH3DWDHead RGB 解碼、任務佇列與 Hugging Face 模型下載"
+                "- LiteCa TTC 殘差步數快取、Spectral Tracing 2D DCT-II 粗到細擴散與 Spark + SageAttention INT8\n\n"
+                "開源專案致謝與連結：\n"
+                "- Tela 上游引擎：https://github.com/sfumato-ai/tela\n"
+                "- MiniMax-H3 模型：https://huggingface.co/sfumato-ai/MiniMax-H3-INT4\n"
+                "- pi-H3 2-Step / 4-Step：https://huggingface.co/sfumato-ai/pi-H3\n"
+                "- Android Tela GitHub：https://github.com/scsonic/android-tela\n"
+                "- ASFT 模型與格式：https://huggingface.co/evankuo/ASFT"
             ),
         },
     }

@@ -2,7 +2,8 @@ package com.example.pih3video.ui
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
@@ -48,7 +49,7 @@ fun PiH3App(viewModel: PiH3ViewModel = viewModel()) {
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.List, contentDescription = "Tasks")
+                            Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Tasks")
                         }
                     },
                     label = { Text("Tasks") }
@@ -58,6 +59,12 @@ fun PiH3App(viewModel: PiH3ViewModel = viewModel()) {
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
                     label = { Text("Settings") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.Info, contentDescription = "About") },
+                    label = { Text("About") }
                 )
             }
         }
@@ -72,8 +79,11 @@ fun PiH3App(viewModel: PiH3ViewModel = viewModel()) {
                 viewModel = viewModel,
                 modifier = Modifier.padding(innerPadding)
             )
-            else -> SettingsScreen(
+            2 -> SettingsScreen(
                 viewModel = viewModel,
+                modifier = Modifier.padding(innerPadding)
+            )
+            else -> AboutScreen(
                 modifier = Modifier.padding(innerPadding)
             )
         }

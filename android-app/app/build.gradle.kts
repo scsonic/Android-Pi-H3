@@ -10,11 +10,11 @@ android {
   ndkVersion = "27.0.12077973"
 
   defaultConfig {
-    applicationId = "com.example.pih3video"
+    applicationId = "com.scsonic.tela"
     minSdk = 29
     targetSdk = 36
-    versionCode = 3
-    versionName = "0.3.0"
+    versionCode = 4
+    versionName = "0.4.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a")

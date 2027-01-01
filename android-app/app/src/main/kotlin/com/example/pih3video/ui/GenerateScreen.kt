@@ -102,7 +102,7 @@ fun GenerateScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Android-Tela Generation",
+                text = "Android MiniMax-H3",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )

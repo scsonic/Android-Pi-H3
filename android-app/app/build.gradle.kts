@@ -13,8 +13,8 @@ android {
     applicationId = "com.scsonic.tela"
     minSdk = 29
     targetSdk = 36
-    versionCode = 6
-    versionName = "0.4.2"
+    versionCode = 7
+    versionName = "0.4.3"
 
     ndk {
       abiFilters += listOf("arm64-v8a")

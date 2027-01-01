@@ -49,7 +49,7 @@ fun AboutScreen(modifier: Modifier = Modifier) {
             url = "https://huggingface.co/sfumato-ai/pi-H3"
         ),
         CreditLink(
-            title = "Android Tela GitHub (scsonic/android-tela)",
+            title = "Android MiniMax-H3 GitHub (scsonic/android-tela)",
             subtitle = "Android port with ARM64 NEON i8mm/SDOT, Adreno OpenCL, Vulkan 1.3 W4A8 & Qualcomm Hexagon NPU Tri-Engine.",
             url = "https://github.com/scsonic/android-tela"
         ),
@@ -68,7 +68,7 @@ fun AboutScreen(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "About Android Tela",
+            text = "About Android MiniMax-H3",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
@@ -81,12 +81,12 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Android Tela v0.4.1",
+                    text = "Android MiniMax-H3 v0.4.3",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Android Tela is an on-device Android port inspired by sfumato-ai/tela, bringing MiniMax-H3 and pi-H3 1.5 (2-Step, 4-Step & Ref2VA) video + audio generation directly to mobile hardware with 100% offline inference.",
+                    text = "Android MiniMax-H3 is an on-device Android port inspired by sfumato-ai/tela, bringing MiniMax-H3 and pi-H3 1.5 (2-Step, 4-Step & Ref2VA) video + audio generation directly to mobile hardware with 100% offline inference.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(

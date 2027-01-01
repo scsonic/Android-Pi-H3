@@ -18,12 +18,13 @@ def main():
     ap.add_argument("--icon", help="512x512 PNG icon")
     ap.add_argument("--feature", help="1024x500 PNG feature graphic")
     ap.add_argument("--screenshots", nargs="*", default=[], help="Phone screenshot PNGs")
-    ap.add_argument("--version-name", default="0.4.1")
+    ap.add_argument("--version-name", default="0.4.3")
+    ap.add_argument("--draft-only", action="store_true", help="Commit as draft without submitting for review")
     ap.add_argument(
         "--notes",
         default=(
-            "v0.4.1 arm64-v8a release: Added About & Open-Source Credits page linking sfumato-ai/tela, "
-            "MiniMax-H3, pi-H3 1.5 (2-Step & 4-Step), scsonic/android-tela, and evankuo/ASFT."
+            "v0.4.3 arm64-v8a release: Renamed to Android MiniMax-H3, added first-launch MiniMax-H3 "
+            "License Agreement consent dialog, 16 KB ELF alignment (0x4000), and About & Credits page."
         ),
     )
     args = ap.parse_args()
@@ -51,10 +52,10 @@ def main():
     listings = {
         "en-US": {
             "language": "en-US",
-            "title": "Android Tela",
-            "shortDescription": "On-device AI video generation (Tela, MiniMax-H3, pi-H3 2-Step) via ASFT.",
+            "title": "Android MiniMax-H3",
+            "shortDescription": "On-device MiniMax-H3 & pi-H3 2-Step AI video generation (Tela + ASFT).",
             "fullDescription": (
-                "Android Tela is an on-device Android video generation studio inspired by sfumato-ai/tela, "
+                "Android MiniMax-H3 is an on-device Android video generation studio inspired by sfumato-ai/tela, "
                 "bringing MiniMax-H3 and pi-H3 1.5 (2-Step, 4-Step, and Ref2VA 4-Step) directly to Android smartphones "
                 "using ASFT (Android SafeTensors) 4KB-aligned layer-by-layer streaming so 50-layer DiT models run smoothly "
                 "without exhausting mobile RAM.\n\n"
@@ -68,16 +69,16 @@ def main():
                 "- Tela Engine (upstream): https://github.com/sfumato-ai/tela\n"
                 "- MiniMax-H3 INT4: https://huggingface.co/sfumato-ai/MiniMax-H3-INT4\n"
                 "- pi-H3 2-Step / 4-Step: https://huggingface.co/sfumato-ai/pi-H3\n"
-                "- Android Tela GitHub: https://github.com/scsonic/android-tela\n"
+                "- Android MiniMax-H3 GitHub: https://github.com/scsonic/android-tela\n"
                 "- ASFT Models & Format: https://huggingface.co/evankuo/ASFT"
             ),
         },
         "zh-TW": {
             "language": "zh-TW",
-            "title": "Android Tela - 本機 AI 影片生成",
+            "title": "Android MiniMax-H3 - 本機 AI 影片生成",
             "shortDescription": "基於 Tela、MiniMax-H3 與 pi-H3 2-Step 的手機離線 AI 影片生成（ASFT 串流）。",
             "fullDescription": (
-                "Android Tela 是參考開源專案 sfumato-ai/tela 打造的 Android 手機本機離線 AI 影片生成應用，"
+                "Android MiniMax-H3 是參考開源專案 sfumato-ai/tela 打造的 Android 手機本機離線 AI 影片生成應用，"
                 "完整支援 MiniMax-H3 與 pi-H3 1.5（pi-H3 2-Step、4-Step 與 Ref2VA 4-Step），並採用專為行動端設計的 "
                 "ASFT 4KB 對齊逐層串流容器，讓 50 層大型 DiT 模型在手機上穩定執行不爆 RAM。\n\n"
                 "主要特色：\n"
@@ -90,7 +91,7 @@ def main():
                 "- Tela 上游引擎：https://github.com/sfumato-ai/tela\n"
                 "- MiniMax-H3 模型：https://huggingface.co/sfumato-ai/MiniMax-H3-INT4\n"
                 "- pi-H3 2-Step / 4-Step：https://huggingface.co/sfumato-ai/pi-H3\n"
-                "- Android Tela GitHub：https://github.com/scsonic/android-tela\n"
+                "- Android MiniMax-H3 GitHub：https://github.com/scsonic/android-tela\n"
                 "- ASFT 模型與格式：https://huggingface.co/evankuo/ASFT"
             ),
         },
@@ -116,7 +117,8 @@ def main():
                     print(f"[Play] Uploaded {lang}/phoneScreenshots: {os.path.basename(sc)}", flush=True)
 
     notes_zh = f"v{args.version_name} 正式版：支援 ASFT 分層串流、Hexagon NPU + Vulkan W4A8 + ARM64 三引擎加速、LiteCa TTC 與 Spectral Tracing。"
-    for st in ("completed", "draft"):
+    statuses = ("draft",) if args.draft_only else ("completed", "draft")
+    for st in statuses:
         try:
             body = {
                 "track": args.track,

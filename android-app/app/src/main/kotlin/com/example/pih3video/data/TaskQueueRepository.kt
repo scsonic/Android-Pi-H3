@@ -183,7 +183,7 @@ class TaskQueueRepository(private val context: Context) {
                 startedAtMs = startMs,
                 stage = "init",
                 progressPercent = 1,
-                progressMessage = "Initializing Android-Tela W4A8 engine..."
+                progressMessage = "Initializing Android MiniMax-H3 W4A8 engine..."
             )
         }
 
@@ -291,7 +291,7 @@ class TaskQueueRepository(private val context: Context) {
 
         if (!ok) {
             val endMs = System.currentTimeMillis()
-            val errMsg = "Android-Tela W4A8 inference failed. Check logcat and model weight integrity."
+            val errMsg = "Android MiniMax-H3 W4A8 inference failed. Check logcat and model weight integrity."
             updateTask(task.id) {
                 it.copy(
                     status = TaskStatus.FAILED,

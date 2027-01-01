@@ -1,4 +1,4 @@
-name: Android-Tela CI & Release
+name: Android MiniMax-H3 CI & Release
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional release tag (e.g. v0.3.0) to publish a versioned GitHub Release'
+        description: 'Optional release tag (e.g. v0.4.3) to publish a versioned GitHub Release'
         required: false
         default: ''
 
@@ -17,12 +17,12 @@ permissions:
   contents: write
 
 jobs:
-  build-android-tela:
+  build-android-minimax-h3:
     runs-on: ubuntu-latest
     env:
       ANDROID_NDK_VERSION: "27.0.12077973"
     steps:
-      - name: Checkout android-tela
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -44,6 +44,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="${NDK_ROOT}/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-30 \
+            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build native-engine/build_ci_arm64 --target pih3_cli -j $(nproc)
           ls -lh native-engine/build_ci_arm64/pih3_cli
@@ -54,11 +55,37 @@ jobs:
           gradle-home-cache-cleanup: true
           validate-wrappers: false
 
-      - name: Build Android-Tela APKs
+      - name: Decode Optional Release Keystore
+        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > "${RUNNER_TEMP}/release.jks"
+          echo "RELEASE_KEYSTORE_PATH=${RUNNER_TEMP}/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build Android MiniMax-H3 Release APK & AAB
         working-directory: android-app
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease assembleDebug
+          ./gradlew assembleRelease bundleRelease assembleDebug --no-daemon
+
+      - name: Verify 16 KB ELF Page Alignment (Android 15+ / Google Play)
+        run: |
+          READELF="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          TMP_SO="${RUNNER_TEMP}/so_check"
+          rm -rf "$TMP_SO" && mkdir -p "$TMP_SO"
+          unzip -q -o android-app/app/build/outputs/apk/release/app-release.apk "lib/arm64-v8a/*.so" -d "$TMP_SO"
+          for so in "$TMP_SO"/lib/arm64-v8a/*.so; do
+            echo "=== $(basename "$so") ==="
+            "$READELF" -l "$so" | grep -E "LOAD"
+            if "$READELF" -l "$so" | grep -E "LOAD" | grep -qv "0x4000"; then
+              echo "ERROR: $(basename "$so") is NOT 16 KB (0x4000) aligned!"
+              exit 1
+            fi
+          done
+          echo "All arm64-v8a .so libraries verified 16 KB (0x4000) aligned!"
 
       - name: Prepare Release Artifacts
         id: prep
@@ -72,14 +99,15 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           mkdir -p release-artifacts
-          cp -f android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/AndroidTela-${TAG}-arm64-v8a-release.apk"
+          cp -f android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/AndroidMiniMaxH3-${TAG}-arm64-v8a-release.apk"
+          cp -f android-app/app/build/outputs/bundle/release/app-release.aab "release-artifacts/AndroidMiniMaxH3-${TAG}-arm64-v8a-release.aab"
           cp -f native-engine/build_ci_arm64/pih3_cli "release-artifacts/pih3_cli-${TAG}-android-arm64"
           ls -lh release-artifacts/
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Android-Tela-Artifacts
+          name: Android-MiniMax-H3-Artifacts
           path: release-artifacts/*
 
       - name: Publish GitHub Release (Automatic on main & v* tags)
@@ -87,7 +115,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.prep.outputs.tag }}
-          name: "Android-Tela (${{ steps.prep.outputs.tag }})"
+          name: "Android MiniMax-H3 (${{ steps.prep.outputs.tag }})"
           make_latest: true
           generate_release_notes: true
           files: |

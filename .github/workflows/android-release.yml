@@ -75,9 +75,11 @@ jobs:
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.jks"
             echo "RELEASE_KEYSTORE_PATH=${RUNNER_TEMP}/release.jks" >> "$GITHUB_ENV"
+            echo "SIGN_SUFFIX=release" >> "$GITHUB_ENV"
             echo "Using Play release keystore from GitHub Secret."
           else
-            echo "Using persistent android-app/ci-debug.keystore (consistent signature across all CI releases)."
+            echo "SIGN_SUFFIX=debug" >> "$GITHUB_ENV"
+            echo "Using persistent android-app/ci-debug.keystore (consistent debug signature across all CI builds)."
           fi
 
       - name: Build Android MiniMax-H3 Release APK
@@ -106,11 +108,11 @@ jobs:
           done
           echo "All arm64-v8a .so libraries verified 16 KB (0x4000) aligned!"
 
-      - name: Prepare Release APK
+      - name: Prepare APK
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           mkdir -p release-artifacts
-          cp -f android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/AndroidMiniMaxH3-${TAG}-arm64-v8a-release.apk"
+          cp -f android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/AndroidMiniMaxH3-${TAG}-arm64-v8a-${SIGN_SUFFIX}.apk"
           ls -lh release-artifacts/
 
       - name: Upload APK Artifact

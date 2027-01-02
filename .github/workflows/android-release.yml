@@ -62,18 +62,6 @@ jobs:
           sudo apt-get install -y -qq ninja-build cmake
           yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager "ndk;${ANDROID_NDK_VERSION}" > /dev/null
 
-      - name: Build Standalone ARM64 CLI (pih3_cli)
-        run: |
-          NDK_ROOT="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}"
-          cmake -S native-engine -B native-engine/build_ci_arm64 -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="${NDK_ROOT}/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-30 \
-            -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build native-engine/build_ci_arm64 --target pih3_cli -j $(nproc)
-          ls -lh native-engine/build_ci_arm64/pih3_cli
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -92,7 +80,7 @@ jobs:
             echo "Using persistent android-app/ci-debug.keystore (consistent signature across all CI releases)."
           fi
 
-      - name: Build Android MiniMax-H3 Release APK & AAB
+      - name: Build Android MiniMax-H3 Release APK
         working-directory: android-app
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -100,7 +88,7 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - name: Verify 16 KB ELF Page Alignment (Android 15+ / Google Play)
         run: |
@@ -118,22 +106,20 @@ jobs:
           done
           echo "All arm64-v8a .so libraries verified 16 KB (0x4000) aligned!"
 
-      - name: Prepare Release Artifacts
+      - name: Prepare Release APK
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           mkdir -p release-artifacts
           cp -f android-app/app/build/outputs/apk/release/app-release.apk "release-artifacts/AndroidMiniMaxH3-${TAG}-arm64-v8a-release.apk"
-          cp -f android-app/app/build/outputs/bundle/release/app-release.aab "release-artifacts/AndroidMiniMaxH3-${TAG}-arm64-v8a-release.aab"
-          cp -f native-engine/build_ci_arm64/pih3_cli "release-artifacts/pih3_cli-${TAG}-android-arm64"
           ls -lh release-artifacts/
 
-      - name: Upload Artifacts
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Android-MiniMax-H3-${{ steps.ver.outputs.tag }}
-          path: release-artifacts/*
+          name: Android-MiniMax-H3-${{ steps.ver.outputs.tag }}-apk
+          path: release-artifacts/*.apk
 
-      - name: Publish Versioned GitHub Release (Automatic on main & v* tags)
+      - name: Publish Versioned GitHub Release (APK Only)
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
@@ -142,4 +128,4 @@ jobs:
           make_latest: true
           generate_release_notes: true
           files: |
-            release-artifacts/*
+            release-artifacts/*.apk

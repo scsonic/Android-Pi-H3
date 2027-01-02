@@ -13,8 +13,8 @@ android {
     applicationId = "com.scsonic.tela"
     minSdk = 29
     targetSdk = 36
-    versionCode = 7
-    versionName = "0.4.3"
+    versionCode = System.getenv("CI_VERSION_CODE")?.toIntOrNull() ?: 7
+    versionName = System.getenv("CI_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.4.3"
 
     ndk {
       abiFilters += listOf("arm64-v8a")
@@ -44,6 +44,15 @@ android {
         keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
       }
     }
+    create("ciDebugSign") {
+      val ciKs = rootProject.file("ci-debug.keystore")
+      if (ciKs.exists()) {
+        storeFile = ciKs
+        storePassword = "android"
+        keyAlias = "androidminimaxh3debug"
+        keyPassword = "android"
+      }
+    }
   }
 
   buildTypes {
@@ -51,11 +60,11 @@ android {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       val ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
-      signingConfig = if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
-        signingConfigs.getByName("releaseSign")
-      } else {
-        // Fallback to debug keystore so CI release APKs are directly installable on Android devices
-        signingConfigs.getByName("debug")
+      val ciKs = rootProject.file("ci-debug.keystore")
+      signingConfig = when {
+        !ksPath.isNullOrBlank() && file(ksPath).exists() -> signingConfigs.getByName("releaseSign")
+        ciKs.exists() -> signingConfigs.getByName("ciDebugSign")
+        else -> signingConfigs.getByName("debug")
       }
     }
   }
